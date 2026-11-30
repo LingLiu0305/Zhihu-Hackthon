@@ -28,7 +28,7 @@ export async function postExplore({ goal }) {
 }
 export async function pollStatus({ exploreId, onStep, signal }) {
   if (USE_MOCK) {
-    for (const step of [{ status: 'exploring', location: '经验森林', currentTask: '整理睡前习惯建议', cardsFound: 0 }, { status: 'returned', location: '雪屋', currentTask: '演示资料已整理', cardsFound: mockCards.fox.length }]) { await wait(500, signal); onStep?.(step) }
+    for (const step of [{ status: 'exploring', location: '经验森林', currentTask: '整理睡前习惯建议', cardsFound: 0 }, { status: 'returned', location: '雪屋', currentTask: '演示资料已整理', cardsFound: 0 }]) { await wait(500, signal); onStep?.(step) }
     return { cards: mockCards }
   }
   for (let i = 0; i < 40; i++) {
@@ -41,7 +41,7 @@ export async function pollStatus({ exploreId, onStep, signal }) {
   throw new Error('检索等待超时，请重试')
 }
 export async function postExchange({ exploreId, feedback, selectedCardIds, goal }) {
-  if (USE_MOCK) { await wait(400); const a = mockAnalysis(feedback); return { ...a, usedCardIds: selectedCardIds } }
+  if (USE_MOCK) { await wait(400); const a = mockAnalysis(feedback); return { ...a, usedCardIds: [] } }
   return request('/api/exchange', { method: 'POST', body: JSON.stringify(exchangePayload({ exploreId, feedback, selectedCardIds, goal })) })
 }
 export async function getJournal() { return USE_MOCK ? JSON.parse(localStorage.getItem('snowhouse-demo-journal') || '[]') : (await request('/api/journal')).history || [] }
