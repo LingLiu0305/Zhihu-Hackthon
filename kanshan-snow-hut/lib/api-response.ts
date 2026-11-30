@@ -1,0 +1,32 @@
+export type ApiErrorCode =
+  | "RETRIEVE_FAILED"
+  | "AUTH_REQUIRED"
+  | "BAD_REQUEST"
+  | "SERVER_ERROR";
+
+export function apiSuccess<T>(data: T, status = 200) {
+  return Response.json({ ok: true, data, error: null }, { status });
+}
+
+export function apiFailure(
+  code: ApiErrorCode,
+  message: string,
+  status = 400,
+) {
+  return Response.json(
+    { ok: false, data: null, error: { code, message } },
+    { status },
+  );
+}
+
+export async function readJson(request: Request): Promise<unknown> {
+  try {
+    return await request.json();
+  } catch {
+    return null;
+  }
+}
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}

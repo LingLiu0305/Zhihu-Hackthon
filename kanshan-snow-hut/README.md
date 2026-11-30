@@ -1,6 +1,6 @@
-# 看山雪屋
+# 看山雪屋后端
 
-知乎黑客松项目。当前是 Next.js App Router + TypeScript 的联调起点，知乎搜索和大模型尚未接入。
+Next.js App Router + TypeScript 后端，按仓库根目录的 [API.md](../API.md) 提供接口。知乎 Access Secret 和模型 API Key 尚未配置；当前检索卡和建议均为演示数据。
 
 ## 本地启动
 
@@ -9,45 +9,15 @@ npm ci
 npm run dev
 ```
 
-打开 <http://localhost:3000>。需要 Node.js 20.9 或更高版本。
+服务监听 <http://localhost:8787>，供 Vite 将 `/api` 代理到本服务。
 
-## API 联调
+## 接口状态
 
-### GET /api/health
+- `POST /api/goal`：确认目标并返回双方任务。
+- `POST /api/explore`：创建一次演示检索并返回 `exploreId`。
+- `GET /api/status?id=...`：返回标记为 `demo: true` 的演示卡；真实结果计数保持为 0。
+- `POST /api/exchange`：根据反馈关键词返回不同的联调分析与建议，尚未调用大模型。
+- `GET/POST /api/journal`：读取与保存手账。
+- `GET /api/health`：简单健康检查，使用统一响应包装。
 
-检查服务是否启动，返回：
-
-```json
-{ "ok": true }
-```
-
-### POST /api/explore
-
-请求：
-
-```json
-{ "goal": "读论文更专注", "method": "尝试番茄钟" }
-```
-
-返回 `sourceMode: "sample"` 和 `sources` 发现卡数组。卡片链接是根据请求生成的知乎搜索页，不是实时检索结果；真实搜索接入后再替换为实际内容。
-
-### POST /api/adjust
-
-请求：
-
-```json
-{
-  "goal": "读论文更专注",
-  "method": "使用 25 分钟番茄钟",
-  "explorationResult": "铃响时刚进入思路",
-  "feedback": "固定铃声打断了阅读节奏"
-}
-```
-
-返回 `nextAction`、`reason`、`sourceIds` 和 `uncertainty`。当前是固定样例，`sourceIds` 为空；真实模型接入后，引用 ID 必须来自本轮发现卡。
-
-两个 POST 接口在缺字段或 JSON 格式错误时返回 HTTP 400。
-
-## 环境变量
-
-知乎 Access Secret 和模型 API Key 还未配置。后续真实接入时放在 `.env.local` 或部署平台的服务端环境变量中，不要提交密钥到仓库。
+当前检索任务和手账使用进程内存存储，服务重启后会清空。尚未接入持久化数据库。

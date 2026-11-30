@@ -1,36 +1,54 @@
-type ExploreRequest = {
-  goal?: unknown;
-  method?: unknown;
-};
+import { randomUUID } from "node:crypto";
+import {
+  apiFailure,
+  apiSuccess,
+  isRecord,
+  readJson,
+} from "@/lib/api-response";
+import type { ExploreRecord, SharedGoal } from "@/lib/demo-store";
+import { demoStore } from "@/lib/demo-store";
 
 export async function POST(request: Request) {
-  let body: ExploreRequest;
+  const body = await readJson(request);
 
-  try {
-    body = (await request.json()) as ExploreRequest;
-  } catch {
-    return Response.json({ error: "请求内容必须是 JSON。" }, { status: 400 });
+  if (!isRecord(body) || !isRecord(body.goal)) {
+    return apiFailure("BAD_REQUEST", "goal 必须是目标对象。", 400);
   }
 
-  if (typeof body.goal !== "string" || typeof body.method !== "string") {
-    return Response.json(
-      { error: "goal 和 method 都必须是字符串。" },
-      { status: 400 },
+  const { question, intent } = body.goal;
+  if (
+    typeof question !== "string" ||
+    !question.trim() ||
+    typeof intent !== "string" ||
+    !intent.trim()
+  ) {
+    return apiFailure(
+      "BAD_REQUEST",
+      "goal.question 和 goal.intent 必须是非空字符串。",
+      400,
     );
   }
 
-  const query = encodeURIComponent(`${body.goal} ${body.method}`.trim());
+  const goal: SharedGoal = { question: question.trim(), intent: intent.trim() };
+  const exploreId = `exp_${randomUUID()}`;
+  const record: ExploreRecord = {
+    goal,
+    cards: {
+      user: [],
+      fox: [
+        {
+          id: "demo-fox-reading-break",
+          title: "读完自然段落再休息",
+          summary: "以内容的自然段落为停顿点，而不是固定计时。",
+          condition: "适用于需要连续理解的长文。",
+          reason: "减少固定铃声对阅读理解的打断。",
+          sourceUrl: null,
+          demo: true,
+        },
+      ],
+    },
+  };
 
-  return Response.json({
-    sourceMode: "sample",
-    sources: [
-      {
-        id: "sample-zhihu-search-1",
-        title: "样例发现卡：把固定番茄钟改成阅读段落后的休息点",
-        url: `https://www.zhihu.com/search?type=content&q=${query}`,
-        summary:
-          "这是用于前后端联调的样例卡片，不代表实时检索结果。真实知乎搜索接入后会替换标题和摘要。",
-      },
-    ],
-  });
+  demoStore.explorations.set(exploreId, record);
+  return apiSuccess({ exploreId });
 }

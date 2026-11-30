@@ -1,6 +1,6 @@
 # 看山雪屋
 
-知乎黑客松项目。当前仓库包含一个 Next.js + TypeScript 应用，知乎搜索与大模型接口暂用联调样例。
+知乎黑客松项目。接口契约见 [API.md](API.md)，Next.js 后端以 `8787` 端口提供接口，供前端 Vite 的 `/api` 代理调用。
 
 ## 本地启动
 
@@ -10,12 +10,6 @@ npm ci
 npm run dev
 ```
 
-打开 <http://localhost:3000>。
+后端地址：<http://localhost:8787>。接口包括 `POST /api/goal`、`POST /api/explore`、`GET /api/status?id=...`、`POST /api/exchange` 和 `GET/POST /api/journal`。
 
-## 当前接口
-
-- `GET /api/health`：服务健康检查
-- `POST /api/explore`：返回标记为 `sample` 的知乎发现卡
-- `POST /api/adjust`：返回联调用下一步建议样例
-
-详细请求字段和响应示例见 [应用 README](kanshan-snow-hut/README.md)。
+当前知乎检索仍未接入，发现卡是明确标记的演示数据。手账暂存在后端进程内存中，重启服务后会清空。

@@ -1,3 +1,5 @@
+import { apiSuccess } from "@/lib/api-response";
+
 export function GET() {
-  return Response.json({ ok: true });
+  return apiSuccess({ status: "ok" });
 }
