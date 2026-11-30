@@ -1,0 +1,20 @@
+{
+  "name": "kanshan-snowhouse",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "看山雪屋 H5 前端 — D 的今晚骨架（临时图 + mock 数据，跑通在家→出门→归巢→交换→保存）",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.1",
+    "vite": "^5.4.0"
+  }
+}
