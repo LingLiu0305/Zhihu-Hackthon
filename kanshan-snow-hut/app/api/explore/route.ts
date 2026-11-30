@@ -8,6 +8,29 @@ import {
 import type { ExploreRecord, SharedGoal } from "@/lib/demo-store";
 import { demoStore } from "@/lib/demo-store";
 
+function makeDemoCards() {
+  return [
+    {
+      id: "demo-fox-device-boundary",
+      title: "睡前把常刷的设备一起收好",
+      summary: "手机移开后仍可能换平板继续刷；睡前边界需要覆盖常用的娱乐设备。",
+      condition: "演示建议，适用于移开手机后改用其他设备继续浏览的情况。",
+      reason: "把替代设备也纳入同一个睡前约定。",
+      sourceUrl: null,
+      demo: true,
+    },
+    {
+      id: "demo-fox-homework-cutoff",
+      title: "给作业安排明确的收尾步骤",
+      summary: "到预定收尾时间后记下未完成项和下一步，再合上电脑。",
+      condition: "演示建议，适用于作业或工作持续挤占睡眠时间的情况。",
+      reason: "让未完成任务有明确的续接点，便于结束当晚工作。",
+      sourceUrl: null,
+      demo: true,
+    },
+  ];
+}
+
 export async function POST(request: Request) {
   const body = await readJson(request);
 
@@ -33,20 +56,7 @@ export async function POST(request: Request) {
   const exploreId = `exp_${randomUUID()}`;
   const record: ExploreRecord = {
     goal,
-    cards: {
-      user: [],
-      fox: [
-        {
-          id: "demo-fox-reading-break",
-          title: "读完自然段落再休息",
-          summary: "以内容的自然段落为停顿点，而不是固定计时。",
-          condition: "适用于需要连续理解的长文。",
-          reason: "减少固定铃声对阅读理解的打断。",
-          sourceUrl: null,
-          demo: true,
-        },
-      ],
-    },
+    cards: { user: [], fox: makeDemoCards() },
   };
 
   demoStore.explorations.set(exploreId, record);

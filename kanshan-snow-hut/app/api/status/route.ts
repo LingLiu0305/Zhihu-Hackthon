@@ -9,19 +9,13 @@ export async function GET(request: Request) {
 
   const record = demoStore.explorations.get(exploreId);
   if (!record) {
-    return apiSuccess({
-      status: "error",
-      location: "经验森林",
-      currentTask: "检索任务不可用",
-      cardsFound: 0,
-      message: "没有找到这次检索任务，请重新开始。",
-    });
+    return apiFailure("BAD_REQUEST", "检索任务不存在或已失效，请重新开始。", 400);
   }
 
   return apiSuccess({
     status: "returned",
     location: "经验森林",
-    currentTask: "演示卡已准备好；本次没有执行实时知乎检索。",
+    currentTask: "演示模式：未执行实时知乎检索，已准备熬夜主题演示卡。",
     cardsFound: 0,
     cards: record.cards,
   });

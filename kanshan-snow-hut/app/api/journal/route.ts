@@ -1,11 +1,17 @@
+import {
+  attachSessionHeaders,
+  getAnonymousSession,
+} from "@/lib/anonymous-session";
 import { apiFailure, apiSuccess, isRecord, readJson } from "@/lib/api-response";
 import type { JournalEntry } from "@/lib/demo-store";
 import { demoStore } from "@/lib/demo-store";
 
 const entryFields = ["goal", "tried", "analysis", "next", "time"] as const;
 
-export async function GET() {
-  return apiSuccess({ history: demoStore.journal });
+export async function GET(request: Request) {
+  const session = getAnonymousSession(request);
+  const history = demoStore.journalsBySession.get(session.id) ?? [];
+  return attachSessionHeaders(apiSuccess({ history: [...history] }), session);
 }
 
 export async function POST(request: Request) {
@@ -26,9 +32,13 @@ export async function POST(request: Request) {
     return apiFailure("BAD_REQUEST", `entry.${invalidField} 必须是字符串。`, 400);
   }
 
+  const session = getAnonymousSession(request);
   const entry = Object.fromEntries(
     entryFields.map((field) => [field, entryValue[field]]),
   ) as JournalEntry;
-  demoStore.journal.push(entry);
-  return apiSuccess({ ok: true });
+  const history = demoStore.journalsBySession.get(session.id) ?? [];
+  history.push(entry);
+  demoStore.journalsBySession.set(session.id, history);
+
+  return attachSessionHeaders(apiSuccess({ ok: true }), session);
 }

@@ -35,17 +35,17 @@ export type ExploreRecord = {
 
 type DemoStore = {
   explorations: Map<string, ExploreRecord>;
-  journal: JournalEntry[];
+  journalsBySession: Map<string, JournalEntry[]>;
 };
 
 type GlobalWithDemoStore = typeof globalThis & {
-  __kanshanDemoStore?: DemoStore;
+  __kanshanDemoStoreStage2?: DemoStore;
 };
 
 const globalWithStore = globalThis as GlobalWithDemoStore;
 
 export const demoStore =
-  (globalWithStore.__kanshanDemoStore ??= {
+  (globalWithStore.__kanshanDemoStoreStage2 ??= {
     explorations: new Map<string, ExploreRecord>(),
-    journal: [],
+    journalsBySession: new Map<string, JournalEntry[]>(),
   });
