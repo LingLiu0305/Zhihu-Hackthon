@@ -38,7 +38,7 @@
 | `cards` | object | 完成时返回 `{ "user": [], "fox": [] }`；零结果仍返回空数组 |
 | `message` | string | `status: "error"` 时的失败原因 |
 
-正常有结果示例：
+返回演示卡示例（真实检索数量为 0）：
 
 ```json
 {
@@ -47,7 +47,7 @@
     "status": "returned",
     "location": "雪屋",
     "currentTask": "资料已整理",
-    "cardsFound": 1,
+    "cardsFound": 0,
     "cards": {
       "user": [],
       "fox": [{
