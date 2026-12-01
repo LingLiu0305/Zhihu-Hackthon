@@ -53,8 +53,8 @@ export async function pollStatus({ exploreId, onStep, signal }) {
     for (const step of [{ status: 'exploring', location: '经验森林', currentTask: '整理睡前习惯建议', cardsFound: 0 }, { status: 'returned', location: '雪屋', currentTask: '演示资料已整理', cardsFound: 0 }]) { await wait(500, signal); onStep?.(step) }
     return { cards: mockCards, cardsFound: 0 }
   }
-  const deadline = Date.now() + 40000
-  for (let i = 0; i < 40; i++) {
+  const deadline = Date.now() + 70000
+  while (Date.now() < deadline) {
     if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
     const remaining = deadline - Date.now()
     if (remaining <= 0) throw new Error('检索等待超时，请重试')
