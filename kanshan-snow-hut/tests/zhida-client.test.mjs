@@ -46,7 +46,7 @@ test('sends zhida-fast-1p5 as non-streaming and returns validated JSON', async (
         analysis: '刷屏转移到了平板。',
         suggestion: '今晚把手机和平板都放到卧室外充电。',
         reason: '只移走手机仍有替代设备。',
-        usedCardIds: ['zhihu-round-card'],
+        usedCardIds: ['卡片1'],
       }))
     },
   })
@@ -54,6 +54,9 @@ test('sends zhida-fast-1p5 as non-streaming and returns validated JSON', async (
   assert.equal(captured.url, 'https://developer.zhihu.com/v1/chat/completions')
   assert.equal(captured.body.model, 'zhida-fast-1p5')
   assert.equal(captured.body.stream, false)
+  const prompt = captured.body.messages.at(-1).content
+  assert.match(prompt, /"id":"卡片1"/)
+  assert.doesNotMatch(prompt, /zhihu-round-card/)
   assert.deepEqual(result.usedCardIds, ['zhihu-round-card'])
 })
 
