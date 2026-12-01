@@ -24,7 +24,7 @@ export function getAnonymousSession(request: Request): AnonymousSession {
   const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
   return {
     id,
-    setCookie: `${cookieName}=${id}; HttpOnly; SameSite=Lax; Path=/${secure}`,
+    setCookie: `${cookieName}=${id}; Max-Age=2592000; HttpOnly; SameSite=Lax; Path=/${secure}`,
   };
 }
 

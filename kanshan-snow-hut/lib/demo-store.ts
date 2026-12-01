@@ -30,22 +30,8 @@ export type JournalEntry = {
 
 export type ExploreRecord = {
   goal: SharedGoal;
+  status: "exploring" | "returned" | "error";
+  message?: string;
+  cardsFound: number;
   cards: { user: UserCard[]; fox: KnowledgeCard[] };
 };
-
-type DemoStore = {
-  explorations: Map<string, ExploreRecord>;
-  journalsBySession: Map<string, JournalEntry[]>;
-};
-
-type GlobalWithDemoStore = typeof globalThis & {
-  __kanshanDemoStoreStage2?: DemoStore;
-};
-
-const globalWithStore = globalThis as GlobalWithDemoStore;
-
-export const demoStore =
-  (globalWithStore.__kanshanDemoStoreStage2 ??= {
-    explorations: new Map<string, ExploreRecord>(),
-    journalsBySession: new Map<string, JournalEntry[]>(),
-  });

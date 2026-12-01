@@ -22,9 +22,9 @@ export async function postGoal(payload) {
   if (USE_MOCK) { await wait(250); return { goal: { ...mockGoal, question: payload.question }, tasks: { user: '今晚试一次把手机放远，并记录实际情况', fox: '整理关于减少睡前刷屏的演示建议' } } }
   return request('/api/goal', { method: 'POST', body: JSON.stringify(payload) })
 }
-export async function postExplore({ goal }) {
+export async function postExplore({ goal, requestId }) {
   if (USE_MOCK) { await wait(150); return { exploreId: `demo-${Date.now()}` } }
-  return request('/api/explore', { method: 'POST', body: JSON.stringify({ goal }) })
+  return request('/api/explore', { method: 'POST', body: JSON.stringify({ goal, requestId }) })
 }
 export async function pollStatus({ exploreId, onStep, signal }) {
   if (USE_MOCK) {
@@ -41,7 +41,7 @@ export async function pollStatus({ exploreId, onStep, signal }) {
   throw new Error('检索等待超时，请重试')
 }
 export async function postExchange({ exploreId, feedback, selectedCardIds, goal }) {
-  if (USE_MOCK) { await wait(400); const a = mockAnalysis(feedback); return { ...a, usedCardIds: [] } }
+  if (USE_MOCK) { await wait(400); const a = mockAnalysis(feedback); return { ...a, usedCardIds: [], demo: true } }
   return request('/api/exchange', { method: 'POST', body: JSON.stringify(exchangePayload({ exploreId, feedback, selectedCardIds, goal })) })
 }
 export async function getJournal() { return USE_MOCK ? JSON.parse(localStorage.getItem('snowhouse-demo-journal') || '[]') : (await request('/api/journal')).history || [] }

@@ -1,6 +1,8 @@
 import { apiFailure, apiSuccess, isRecord, readJson } from "@/lib/api-response";
 import type { KnowledgeCard, SharedGoal } from "@/lib/demo-store";
-import { demoStore } from "@/lib/demo-store";
+import { attachSessionHeaders, getAnonymousSession } from "@/lib/anonymous-session";
+import { store } from "@/lib/store-instance.mjs";
+import { requestZhidaAnalysis, ZhidaClientError } from "@/lib/zhida";
 
 type ExchangeAnalysis = {
   analysis: string;
@@ -54,29 +56,36 @@ function makeDemoAnalysis(
 }
 
 export async function POST(request: Request) {
+  const session = getAnonymousSession(request);
   const body = await readJson(request);
   if (!isRecord(body)) {
-    return apiFailure("BAD_REQUEST", "请求内容必须是 JSON 对象。", 400);
+    return attachSessionHeaders(apiFailure("BAD_REQUEST", "请求内容必须是 JSON 对象。", 400), session);
   }
 
   if (typeof body.exploreId !== "string" || !body.exploreId.trim()) {
-    return apiFailure("BAD_REQUEST", "exploreId 必须是非空字符串。", 400);
+    return attachSessionHeaders(apiFailure("BAD_REQUEST", "exploreId 必须是非空字符串。", 400), session);
   }
 
   if (typeof body.feedback !== "string" || !body.feedback.trim()) {
-    return apiFailure("BAD_REQUEST", "feedback 必须是非空字符串。", 400);
+    return attachSessionHeaders(apiFailure("BAD_REQUEST", "feedback 必须是非空字符串。", 400), session);
+  }
+  if (body.feedback.trim().length > 2_000) {
+    return attachSessionHeaders(apiFailure("BAD_REQUEST", "feedback 不能超过 2000 个字符。", 400), session);
   }
 
   if (
     !Array.isArray(body.selectedCardIds) ||
     !body.selectedCardIds.every((id) => typeof id === "string")
   ) {
-    return apiFailure("BAD_REQUEST", "selectedCardIds 必须是字符串数组。", 400);
+    return attachSessionHeaders(apiFailure("BAD_REQUEST", "selectedCardIds 必须是字符串数组。", 400), session);
   }
 
-  const record = demoStore.explorations.get(body.exploreId);
+  const record = store.getExploration(session.id, body.exploreId);
   if (!record) {
-    return apiFailure("INVALID_EXPLORE_ID", "exploreId 无效或已失效，请重新探索。", 400);
+    return attachSessionHeaders(apiFailure("INVALID_EXPLORE_ID", "exploreId 无效或已失效，请重新探索。", 400), session);
+  }
+  if (record.status !== "returned") {
+    return attachSessionHeaders(apiFailure("EXPLORE_NOT_READY", "本轮探索尚未成功完成，请等待或重新探索。", 409), session);
   }
 
   if (
@@ -85,7 +94,7 @@ export async function POST(request: Request) {
       typeof body.goal.question !== "string" ||
       typeof body.goal.intent !== "string")
   ) {
-    return apiFailure("BAD_REQUEST", "goal 必须包含 question 和 intent 字符串。", 400);
+    return attachSessionHeaders(apiFailure("BAD_REQUEST", "goal 必须包含 question 和 intent 字符串。", 400), session);
   }
 
   const cardsById = new Map(record.cards.fox.map((card) => [card.id, card]));
@@ -93,12 +102,34 @@ export async function POST(request: Request) {
   for (const id of body.selectedCardIds as string[]) {
     const card = cardsById.get(id);
     if (!card) {
-      return apiFailure("CARD_NOT_IN_EXPLORE", "所选知识卡不属于当前探索轮次。", 400);
+      return attachSessionHeaders(apiFailure("CARD_NOT_IN_EXPLORE", "所选知识卡不属于当前探索轮次。", 400), session);
     }
     selectedCards.push(card);
   }
 
-  return apiSuccess(
-    makeDemoAnalysis(record.goal, body.feedback.trim(), selectedCards),
-  );
+  const mode = process.env.ZHIHU_ZHIDA_MODE?.trim() || "api";
+  if (mode !== "api" && mode !== "demo") {
+    return attachSessionHeaders(apiFailure("SERVER_ERROR", "ZHIHU_ZHIDA_MODE 仅支持 api 或 demo。", 500), session);
+  }
+
+  if (mode === "demo") {
+    return attachSessionHeaders(apiSuccess({
+      ...makeDemoAnalysis(record.goal, body.feedback.trim(), selectedCards),
+      demo: true,
+    }), session);
+  }
+
+  try {
+    const analysis = await requestZhidaAnalysis({
+      goal: record.goal,
+      feedback: body.feedback.trim(),
+      selectedCards,
+    });
+    return attachSessionHeaders(apiSuccess({ ...analysis, demo: false }), session);
+  } catch (error) {
+    if (error instanceof ZhidaClientError) {
+      return attachSessionHeaders(apiFailure(error.code, error.message, error.status), session);
+    }
+    return attachSessionHeaders(apiFailure("SERVER_ERROR", "分析暂时失败，请保留反馈后重试。", 500), session);
+  }
 }

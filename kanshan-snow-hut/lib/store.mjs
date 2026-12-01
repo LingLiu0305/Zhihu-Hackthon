@@ -1,0 +1,170 @@
+import { randomUUID } from 'node:crypto'
+import { chmodSync, mkdirSync } from 'node:fs'
+import { dirname, isAbsolute, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+
+const schemaV1 = `
+CREATE TABLE IF NOT EXISTS explorations (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  request_id TEXT,
+  goal_json TEXT NOT NULL,
+  original_answer_url TEXT,
+  status TEXT NOT NULL CHECK (status IN ('exploring', 'returned', 'error')),
+  cards_json TEXT NOT NULL DEFAULT '{"user":[],"fox":[]}',
+  cards_found INTEGER NOT NULL DEFAULT 0,
+  error_message TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  lease_token TEXT,
+  lease_until INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE(session_id, request_id)
+);
+CREATE INDEX IF NOT EXISTS explorations_queue_idx
+  ON explorations(status, created_at, lease_until);
+CREATE TABLE IF NOT EXISTS journal_entries (
+  session_id TEXT NOT NULL,
+  entry_id TEXT NOT NULL,
+  explore_id TEXT,
+  entry_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY(session_id, entry_id)
+);
+`
+
+const schemaV2 = `
+ALTER TABLE explorations ADD COLUMN card_mode TEXT;
+PRAGMA user_version = 2;
+`
+
+function decodeExploration(row) {
+  if (!row) return null
+  return {
+    id: row.id,
+    sessionId: row.session_id,
+    requestId: row.request_id,
+    goal: JSON.parse(row.goal_json),
+    originalAnswerUrl: row.original_answer_url,
+    status: row.status,
+    cards: JSON.parse(row.cards_json),
+    cardsFound: row.cards_found,
+    cardMode: row.card_mode ?? null,
+    message: row.error_message ?? undefined,
+    attempts: row.attempts,
+    leaseToken: row.lease_token ?? undefined,
+    leaseUntil: row.lease_until ?? undefined,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }
+}
+
+function attachCode(error, code) {
+  error.code = code
+  return error
+}
+
+export function defaultDatabasePath(env = process.env) {
+  const configured = env.KANSHAN_DB_PATH?.trim()
+  if (configured && !isAbsolute(configured)) {
+    throw new Error('KANSHAN_DB_PATH 必须是绝对路径。')
+  }
+  return configured || resolve(process.cwd(), 'data/kanshan.sqlite')
+}
+
+export function createStore(databasePath = defaultDatabasePath()) {
+  const path = resolve(/* turbopackIgnore: true */ databasePath)
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+  const db = new DatabaseSync(path)
+  chmodSync(path, 0o600)
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 2500; PRAGMA foreign_keys = ON;')
+  let version = db.prepare('PRAGMA user_version').get().user_version
+  if (version < 1) {
+    db.exec(`BEGIN IMMEDIATE; ${schemaV1} PRAGMA user_version = 1; COMMIT;`)
+    version = 1
+  }
+  if (version < 2) db.exec(`BEGIN IMMEDIATE; ${schemaV2} COMMIT;`)
+
+  const findExploration = db.prepare('SELECT * FROM explorations WHERE session_id = ? AND id = ?')
+  const findRequest = db.prepare('SELECT * FROM explorations WHERE session_id = ? AND request_id = ?')
+
+  return {
+    path,
+    close() { db.close() },
+    createExploration({ id = `exp_${randomUUID()}`, sessionId, requestId, goal, originalAnswerUrl = null, now = Date.now() }) {
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        if (requestId) {
+          const existing = findRequest.get(sessionId, requestId)
+          if (existing) {
+            const sameGoal = existing.goal_json === JSON.stringify(goal) && existing.original_answer_url === originalAnswerUrl
+            if (!sameGoal) throw attachCode(new Error('requestId 已用于不同目标。'), 'REQUEST_CONFLICT')
+            db.exec('COMMIT')
+            return { created: false, record: decodeExploration(existing) }
+          }
+        }
+        const active = db.prepare("SELECT COUNT(*) AS count FROM explorations WHERE session_id = ? AND status = 'exploring'").get(sessionId).count
+        if (active >= 3) throw attachCode(new Error('当前会话已有 3 个未完成的探索。'), 'RATE_LIMITED')
+        db.prepare(`INSERT INTO explorations
+          (id, session_id, request_id, goal_json, original_answer_url, status, cards_json, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, 'exploring', '{"user":[],"fox":[]}', ?, ?)`)
+          .run(id, sessionId, requestId ?? null, JSON.stringify(goal), originalAnswerUrl, now, now)
+        db.exec('COMMIT')
+        return { created: true, record: decodeExploration(findExploration.get(sessionId, id)) }
+      } catch (error) {
+        try { db.exec('ROLLBACK') } catch {}
+        throw error
+      }
+    },
+    getExploration(sessionId, id) {
+      return decodeExploration(findExploration.get(sessionId, id))
+    },
+    getExplorationById(id) {
+      return decodeExploration(db.prepare('SELECT * FROM explorations WHERE id = ?').get(id))
+    },
+    listExplorations(sessionId) {
+      return db.prepare('SELECT * FROM explorations WHERE session_id = ? ORDER BY created_at DESC').all(sessionId).map(decodeExploration)
+    },
+    claimNext({ now = Date.now(), leaseMs = 120_000, maxAttempts = 2, maxQueueAgeMs = 300_000 } = {}) {
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        db.prepare("UPDATE explorations SET status = 'error', error_message = '任务等待过久，请重新开始探索。', updated_at = ? WHERE status = 'exploring' AND lease_token IS NULL AND created_at < ?")
+          .run(now, now - maxQueueAgeMs)
+        db.prepare("UPDATE explorations SET status = 'error', error_message = '探索服务中断次数过多，请重新开始。', lease_token = NULL, lease_until = NULL, updated_at = ? WHERE status = 'exploring' AND lease_until <= ? AND attempts >= ?")
+          .run(now, now, maxAttempts)
+        const row = db.prepare("SELECT * FROM explorations WHERE status = 'exploring' AND attempts < ? AND (lease_token IS NULL OR lease_until <= ?) ORDER BY created_at ASC LIMIT 1")
+          .get(maxAttempts, now)
+        if (!row) { db.exec('COMMIT'); return null }
+        const token = randomUUID()
+        db.prepare("UPDATE explorations SET attempts = attempts + 1, lease_token = ?, lease_until = ?, updated_at = ? WHERE id = ? AND status = 'exploring' AND (lease_token IS NULL OR lease_until <= ?)")
+          .run(token, now + leaseMs, now, row.id, now)
+        const claimed = db.prepare('SELECT * FROM explorations WHERE id = ?').get(row.id)
+        db.exec('COMMIT')
+        return { ...decodeExploration(claimed), leaseToken: token }
+      } catch (error) {
+        try { db.exec('ROLLBACK') } catch {}
+        throw error
+      }
+    },
+    finishExploration({ id, leaseToken, cards, cardMode = null, now = Date.now() }) {
+      const cardsFound = cards.filter(card => !card.demo && card.sourceUrl).length
+      const result = db.prepare("UPDATE explorations SET status = 'returned', cards_json = ?, cards_found = ?, card_mode = ?, error_message = NULL, lease_token = NULL, lease_until = NULL, updated_at = ? WHERE id = ? AND status = 'exploring' AND lease_token = ? AND lease_until > ?")
+        .run(JSON.stringify({ user: [], fox: cards }), cardsFound, cardMode, now, id, leaseToken, now)
+      return Number(result.changes) === 1
+    },
+    failExploration({ id, leaseToken, message, now = Date.now() }) {
+      const result = db.prepare("UPDATE explorations SET status = 'error', error_message = ?, lease_token = NULL, lease_until = NULL, updated_at = ? WHERE id = ? AND status = 'exploring' AND lease_token = ? AND lease_until > ?")
+        .run(message, now, id, leaseToken, now)
+      return Number(result.changes) === 1
+    },
+    addJournalEntry({ sessionId, entryId = randomUUID(), exploreId = null, entry, now = Date.now() }) {
+      db.prepare('INSERT INTO journal_entries(session_id, entry_id, explore_id, entry_json, created_at) VALUES (?, ?, ?, ?, ?)')
+        .run(sessionId, entryId, exploreId, JSON.stringify(entry), now)
+      return entryId
+    },
+    listJournal(sessionId) {
+      return db.prepare('SELECT entry_json FROM journal_entries WHERE session_id = ? ORDER BY created_at DESC, rowid DESC')
+        .all(sessionId).map(row => JSON.parse(row.entry_json))
+    },
+  }
+}

@@ -150,9 +150,9 @@ textarea, input {
 /* Scene 的空白透明层不拦截物件点击，热点保留点击能力。 */
 .layer-bg, .layer-room, .layer-object, .layer-character { pointer-events: none; }
 .layer-object .hotspot, .layer-character .hotspot { pointer-events: auto; }
-.stage { width: min(100vw, 430px); height: 100dvh; min-height: 460px; }
-.overlay { position: fixed; }
-.panel { max-height: min(90dvh, 760px); padding-bottom: max(24px, env(safe-area-inset-bottom)); overscroll-behavior: contain; }
+.stage { width: min(100vw, 390px); height: min(100dvh, 844px); min-height: 0; }
+.overlay { position: absolute; }
+.panel { max-height: min(90%, 760px); padding-bottom: max(24px, env(safe-area-inset-bottom)); overscroll-behavior: contain; }
 .card-button { display:block; width:100%; text-align:left; font:inherit; color:inherit; cursor:pointer; }
 .panel .row { flex-wrap:wrap; }
 @media (max-width: 600px) {
@@ -168,5 +168,5 @@ textarea, input {
 }
 @media (max-height: 600px) {
   .hotspot--bag, .hotspot--journal { bottom:5%; height:12%; }
-  .panel { max-height:94dvh; }
+  .panel { max-height:94%; }
 }

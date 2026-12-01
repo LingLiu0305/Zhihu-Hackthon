@@ -6,7 +6,10 @@
     "dev": "next dev --port 8787",
     "build": "next build",
     "start": "next start --port 8787",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --test",
+    "db:init": "node --env-file-if-exists=.env.local scripts/init-db.mjs",
+    "worker": "node --env-file-if-exists=.env.local scripts/worker-supervisor.mjs"
   },
   "dependencies": {
     "next": "16.4.6",
