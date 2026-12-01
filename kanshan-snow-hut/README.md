@@ -1,23 +1,67 @@
 # 看山雪屋后端
 
-Next.js App Router + TypeScript 后端，按仓库根目录的 [API.md](../API.md) 提供接口。知乎 Access Secret 和模型 API Key 尚未配置；当前检索卡和建议均为演示数据。
+Next.js App Router + TypeScript 后端，按仓库根目录的 [API.md](../API.md) 提供接口。知乎探索使用知乎搜索 API，并通过可配置的外部模型整理知识卡；交换分析仍使用知乎直答 `zhida-fast-1p5`。
 
 ## 本地启动
 
 ```bash
+npm ci
+npm run db:init
+```
+
+在第一个终端启动 API：
+
+```bash
+npm run dev
+```
+
+在第二个终端启动探索 worker。进程异常退出后会由本地守护脚本自动重启：
+
+```bash
+npm run worker
+```
+
+在第三个终端启动 H5：
+
+```bash
+cd ../frontend
 npm ci
 npm run dev
 ```
 
 服务监听 <http://localhost:8787>，供 Vite 将 `/api` 代理到本服务。
 
-## 接口状态
+在启动前，将服务端凭据写入 `.env.local`：
 
-- `POST /api/goal`：确认目标并返回双方任务。
-- `POST /api/explore`：创建一次演示检索并返回 `exploreId`。
-- `GET /api/status?id=...`：返回标记为 `demo: true` 的演示卡；真实结果计数保持为 0。
-- `POST /api/exchange`：根据反馈关键词返回不同的联调分析与建议，尚未调用大模型。
-- `GET/POST /api/journal`：读取与保存手账。
-- `GET /api/health`：简单健康检查，使用统一响应包装。
+```text
+ZHIHU_ACCESS_SECRET=你的知乎开放平台AccessSecret
+ZHIHU_ZHIDA_MODE=api
+ZHIHU_ZHIDA_MODEL=zhida-fast-1p5
+KANSHAN_CARD_MODEL_BASE_URL=https://服务商提供的兼容接口/v1
+KANSHAN_CARD_MODEL_ID=服务商提供的模型ID
+KANSHAN_CARD_MODEL_API_KEY=你自己的模型APIKey
+KANSHAN_CARD_MODEL_JSON_SCHEMA=true
+# 可选：数据库的绝对路径；不设置时写入 ./data/kanshan.sqlite
+# KANSHAN_DB_PATH=/absolute/path/to/kanshan.sqlite
+```
 
-当前检索任务和手账使用进程内存存储，服务重启后会清空。尚未接入持久化数据库。
+搜索和直答共用服务端 `ZHIHU_ACCESS_SECRET`。`.env.local` 不应提交到 Git。
+
+探索知识卡使用独立的 `KANSHAN_CARD_MODEL_*` 配置，不复用知乎 Access Secret。接口适配器目前要求服务商提供 OpenAI 兼容的 Chat Completions 地址：填写 Base URL（例如服务商提供的 `/v1` 根地址），适配器会请求其 `/chat/completions`；若提供的地址已以 `/chat/completions` 结尾则直接使用。API Key 只在本地 `kanshan-snow-hut/.env.local` 中填写。`npm run worker` 通过 `--env-file-if-exists=.env.local` 加载这些变量。
+
+适配器默认发送严格 JSON Schema (`response_format: json_schema`)。若服务商不支持，可设 `KANSHAN_CARD_MODEL_JSON_SCHEMA=false`，仍由服务端解析和校验 JSON。真实模型服务失败或来源/字段校验不通过时，worker 使用 `search_excerpt` 回退，不生成演示模型卡。
+
+设置 `ZHIHU_ZHIDA_MODE=demo` 可显式使用本地规则样例；默认值 `api` 会调用知乎直答，上游失败时返回错误，不会静默回退。`ZHIHU_ZHIDA_MODEL` 可切换为当前账号获授权的知乎直答模型。
+
+`npm run worker` 与 `npm run db:init` 会读取 `.env.local`，因此 API 和 worker 会使用同一个 `KANSHAN_DB_PATH`。部署环境应直接注入环境变量并为数据库目录挂载持久卷。
+
+## 当前行为与限制
+
+- `/api/explore` 使用本轮目标搜索最多 5 条候选，再由知乎直答整理 0–3 张知识卡。卡片 `demo: false`，原文链接由服务端按本轮候选 ID 回填。`cardsFound` 只统计真实卡片；零结果正常返回空卡片数组。
+- `/api/status` 可选返回 `cardMode`：`model` 表示外部模型整理卡，`search_excerpt` 表示外部模型整理失败后返回搜索摘要卡，`null` 表示没有卡片。摘要卡将适用条件标为「原文未说明」。
+- 知乎上游失败时，探索状态为 `error` 并提供可展示的重试说明。
+- 交换分析只向模型传入本轮目标、用户反馈和本轮选中的知识卡；验证 `usedCardIds` 只能引用已选卡片。规则样例需显式设置 `ZHIHU_ZHIDA_MODE=demo`，响应会标记 `demo: true`。
+- API 与探索 worker 共享 SQLite 文件，默认路径为 `./data/kanshan.sqlite`；可用 `KANSHAN_DB_PATH` 指定绝对路径。数据库初始化可重复运行。
+- 目标确认时服务端签发 30 天 HttpOnly 匿名会话 Cookie。探索和手账按会话隔离并保存到 SQLite；重启 API 或 worker 后记录仍在。
+- 探索通过独立 worker 执行；API 入队后立即返回 `exploreId`。worker 异常退出时，任务租约过期后可重新领取，最多尝试两次。
+- 本方案要求 Node 24 长驻 API、worker 和同一持久卷；临时文件系统或仅短生命周期的函数部署不能提供重启持久性。

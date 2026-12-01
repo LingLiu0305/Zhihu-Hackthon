@@ -15,13 +15,13 @@
 
 请求：`{ "question": "string", "link": "string（可选）" }`。
 
-成功响应 `data` 包含 `goal: { question: string, intent: string }` 和 `tasks: { user: string, fox: string }`。用户确认服务返回的目标与双方任务后，前端才启动探索。
+成功响应 `data` 包含 `goal: { question: string, intent: string, originalAnswerUrl: string | null }` 和 `tasks: { user: string, fox: string }`。可选链接仅接受 HTTPS `www.zhihu.com` 回答地址：`/question/{id}/answer/{id}` 或 `/answer/{id}`；服务端清除查询参数和片段。空链接返回 `null`，不支持的问题页、文章或短链返回 `BAD_REQUEST`。服务同时初始化 30 天匿名会话 Cookie。用户确认服务返回的目标与双方任务后，前端才启动探索。
 
 ### 2. `POST /api/explore` — 启动新一轮探索
 
-请求：`{ "goal": { "question": "string", "intent": "string" } }`。
+请求：`{ "goal": { "question": "string", "intent": "string", "originalAnswerUrl": "string | null" }, "requestId": "string（可选）" }`。目标问题与意图最多各 500 字符，请求体最多 16 KiB。
 
-成功响应：`{ "ok": true, "data": { "exploreId": "exp_..." }, "error": null }`。`exploreId` 唯一标识本轮目标及本轮卡片。
+成功响应：`{ "ok": true, "data": { "exploreId": "exp_..." }, "error": null }`。服务先将任务写入 SQLite，再立即返回 ID；独立 worker 在后台检索。`exploreId` 唯一标识本轮目标及本轮卡片。相同会话重放相同 `requestId` 和目标会复用 ID；相同 `requestId` 用于不同目标时返回 HTTP 409 / `REQUEST_CONFLICT`。每会话最多 3 个未完成探索，超限返回 HTTP 429 / `RATE_LIMITED`。没有 `requestId` 的旧请求仍可创建任务，但不具备请求重放幂等性。
 
 ### 3. `GET /api/status?id={exploreId}` — 获取本轮状态
 
@@ -36,7 +36,10 @@
 | `currentTask` | string | 当前任务描述 |
 | `cardsFound` | number | 本轮真实检索卡片数，不含演示卡 |
 | `cards` | object | 完成时返回 `{ "user": [], "fox": [] }`；零结果仍返回空数组 |
+| `cardMode` | string \| null | `model` 表示外部模型整理卡，`search_excerpt` 表示知乎搜索摘要卡；零结果为 `null`。旧客户端可忽略此可选字段 |
 | `message` | string | `status: "error"` 时的失败原因 |
+| `goal` | object | 恢复页面时返回已保存的本轮目标 |
+| `originalAnswerUrl` | string \| null | 用户最初带入的知乎回答链接 |
 
 返回演示卡示例（真实检索数量为 0）：
 
@@ -115,11 +118,12 @@
   "analysis": "根据实际反馈分析本次情况。",
   "suggestion": "今晚先设定收尾时间，并把手机放到床够不到的地方。",
   "reason": "建议应对应用户反馈和本轮实际引用的知识卡。",
-  "usedCardIds": ["f1"]
+  "usedCardIds": ["f1"],
+  "demo": false
 }
 ```
 
-`analysis`、`suggestion`、`reason` 必须返回；`usedCardIds: string[]` 可选，仅包含实际引用的本轮看山卡片 ID，无引用时可返回 `[]`。A/B 演示反馈需分别产生针对换设备继续刷、作业收尾的分析和建议；演示规则不是大模型结论。
+`analysis`、`suggestion`、`reason`、`usedCardIds: string[]` 必须返回；`usedCardIds` 仅包含实际引用的本轮已选看山卡片 ID，无引用或空选卡时返回 `[]`。可选响应字段 `demo: boolean` 标记结果来源。A/B 演示反馈需分别产生针对换设备继续刷、作业收尾的分析和建议；演示规则不是大模型结论。
 
 ### 5. `GET /api/journal`、`POST /api/journal` — 读取与保存手账
 
@@ -143,7 +147,7 @@ POST 成功：`{ "ok": true, "data": { "ok": true }, "error": null }`。
 
 GET 成功：`{ "ok": true, "data": { "history": [ { "goal": "...", "tried": "...", "analysis": "...", "next": "...", "time": "2026-12-01T13:00:00.000Z" } ] }, "error": null }`。
 
-目标契约是由服务端匿名会话 Cookie 隔离同一浏览器的记录，并在刷新后通过 GET 恢复。具体持久化存储由 E 落实；若当前仅存进程内存，服务重启会丢失；若尚未实现会话隔离，记录会被共享。不得将未实现的隔离或持久化描述为已上线。浏览器模拟模式的 localStorage 记录只留在浏览器，不自动上传后端。
+目标契约是由服务端匿名会话 Cookie 隔离同一浏览器的记录，并在刷新后通过 GET 恢复。后端 SQLite 文件持久化探索与手账；开发默认位于 `kanshan-snow-hut/data/kanshan.sqlite`，自托管时 API 和 worker 必须挂载同一持久卷并配置相同的绝对 `KANSHAN_DB_PATH`。浏览器模拟模式的 localStorage 记录只留在浏览器，不自动上传后端。
 
 ## 熬夜习惯统一演示案例
 
@@ -160,8 +164,18 @@ GET 成功：`{ "ok": true, "data": { "history": [ { "goal": "...", "tried": "..
 
 ## 错误响应
 
-HTTP 错误或统一包 `ok: false` 时前端显示 `error.message`；建议错误码包括 `BAD_REQUEST`、`RETRIEVE_FAILED`、`INVALID_EXPLORE_ID`、`CARD_NOT_IN_EXPLORE`、`AUTH_REQUIRED`、`SERVER_ERROR`。轮询收到 `status: "error"` 后停止并提供重试。
+HTTP 错误或统一包 `ok: false` 时前端显示 `error.message`；错误码包括 `BAD_REQUEST`、`RETRIEVE_FAILED`、`INVALID_EXPLORE_ID`、`CARD_NOT_IN_EXPLORE`、`AUTH_REQUIRED`、`REQUEST_CONFLICT`、`RATE_LIMITED`、`EXPLORE_NOT_READY`、`SERVER_ERROR`。轮询收到 `status: "error"` 后停止并提供重试。交换反馈最多 2,000 个字符；探索和交换按匿名会话隔离，跨会话与不存在的探索统一返回 `INVALID_EXPLORE_ID`。本轮仍在探索或已失败时交换返回 HTTP 409 / `EXPLORE_NOT_READY`。
 
-## 当前实现状态（待 E 核对）
+## 当前本地实现状态
 
-以上内容描述双方确认的目标契约。远端现有 `origin/main:API.md` 仍记录旧版 `/api/exchange`（缺少 `exploreId`，`goal` 为可选但未定义结构，未记录 `usedCardIds`），因此不能据本文认定后端已支持新增字段。匿名会话 Cookie 隔离、刷新恢复及持久化存储方案也须 E 确认实现状态；在确认之前均按未核实处理。
+- `/api/explore` 先将任务写入 SQLite 并立即返回 `exploreId`；`npm run worker` 独立进程按序读取任务并调用知乎搜索 API。worker 领取任务使用 120 秒租约，崩溃后租约过期可恢复，最多尝试两次；超过 5 分钟仍未领取的排队任务标为失败。
+- 搜索先保留最多 5 条去重候选。独立的知识卡模型整理 0–3 张真实知乎卡；服务端校验本轮候选 ID 后补回真实原文链接，`cardsFound` 只计真实卡。
+- `/api/status` 的可选 `cardMode` 为 `model`（外部模型整理卡）、`search_excerpt`（外部模型整理失败后使用搜索摘要）或 `null`（无卡）。搜索摘要卡的适用条件标为「原文未说明」。
+- 知识卡整理使用独立外部模型配置，与 `/api/exchange` 的知乎直答配置分开。模型卡标题最多 16 字，方法摘要最多 60 字；模型只返回本轮候选来源 ID，链接由后端回填。接口适配器当前按 OpenAI 兼容 Chat Completions 实现，默认请求 JSON Schema；服务失败、输出不合格或来源 ID 无效时使用 `search_excerpt`。
+- 搜索正常但零结果时，`/api/status` 返回 `status: "returned"`、`cardsFound: 0` 和空卡片数组。未配置凭据、上游失败或响应格式异常时返回 `status: "error"` 和中文 `message`，不会编造演示检索进度或卡片。
+- 服务端从 `kanshan-snow-hut/.env.local` 的 `ZHIHU_ACCESS_SECRET` 读取知乎凭据。不得提交 `.env.local` 或在日志、界面中暴露凭据。
+- `/api/exchange` 默认调用知乎直答 `zhida-fast-1p5`，读取本轮目标、反馈和已选卡片；通过 `ZHIHU_ZHIDA_MODEL` 配置模型。`ZHIHU_ZHIDA_MODE=demo` 才会启用规则样例，返回 `demo: true`；真实服务失败不会回退到样例。
+- 服务端在 `kanshan-snow-hut/.env.local` 读取 `ZHIHU_ACCESS_SECRET`；可用 `ZHIHU_ZHIDA_MODEL` 切换模型、`ZHIHU_ZHIDA_MODE=demo` 显式打开规则样例。前端本地样例模式仍由 `frontend/.env.local` 的 `VITE_USE_MOCK` 控制。
+- 匿名会话 Cookie 有效期 30 天；SQLite 按会话隔离探索和手账。服务重启后数据保留，匿名会话无法访问其他会话的探索或手账。
+- 前端在请求前保存 requestId 和目标，取得 exploreId 后保存恢复指针；重新打开页面会先初始化手账会话，再恢复探索轮询。页面关闭不取消服务端 worker。
+- SQLite 需要 Node 24 长驻 API、worker 和共同持久卷。部署使用短生命周期函数或临时文件系统时，当前方案不能提供持久化保证。

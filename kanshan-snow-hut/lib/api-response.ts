@@ -2,6 +2,11 @@ export type ApiErrorCode =
   | "RETRIEVE_FAILED"
   | "AUTH_REQUIRED"
   | "BAD_REQUEST"
+  | "INVALID_EXPLORE_ID"
+  | "CARD_NOT_IN_EXPLORE"
+  | "REQUEST_CONFLICT"
+  | "RATE_LIMITED"
+  | "EXPLORE_NOT_READY"
   | "SERVER_ERROR";
 
 export function apiSuccess<T>(data: T, status = 200) {
