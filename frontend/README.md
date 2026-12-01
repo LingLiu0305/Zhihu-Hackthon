@@ -1,50 +1,45 @@
-# 看山雪屋前端（D）
+# 看山雪屋前端（V6.1）
 
-## 已验证的运行环境
+## 环境
 
-本交付在 Windows PowerShell、Node.js `v24.20.0` 和 npm `11.19.0` 下验证。使用 `npm.cmd` 可避免 PowerShell 对 `npm.ps1` 的执行策略拦截；不需要修改系统执行策略。
+已验证的 Windows 环境为 Node.js 24.20.0、npm 11.19.0。PowerShell 下使用 `npm.cmd`，无需修改执行策略。前后端是两个独立项目，各自在自己的目录运行 `npm ci`，不要在仓库根目录混用依赖。
 
-## 默认模拟模式
-
-在一个终端中运行：
+## 启动前端
 
 ```powershell
-cd C:\Users\lenovo\Documents\Zhihu-Hackathon-team\frontend
+cd C:\Users\lenovo\Documents\Zhihu-Hackathon-release\frontend
+Copy-Item .env.example .env.local # 首次运行；本地已有文件时不要覆盖
 npm.cmd ci
 npm.cmd run dev
 ```
 
-Vite 默认监听 `http://localhost:5173`。`frontend/package.json` 与 `kanshan-snow-hut/package.json` 属于两个独立项目；请分别在各自目录安装依赖，不要在仓库根目录混用依赖。
+Vite 固定监听 **http://localhost:5174**，并把同源 `/api` 代理至 `http://localhost:8787`。
 
-## 模式切换
+## 启动后端
 
-`frontend/.env.example` 不含密钥。首次运行可复制为本地文件：
-
-```powershell
-Copy-Item .env.example .env.local
-```
-
-默认值 `VITE_USE_MOCK=true` 使用本地演示流程与此浏览器的 localStorage 手账。设置为 `VITE_USE_MOCK=false` 后，前端请求同源 `/api` 并携带同源 Cookie，即连接后端模式。代码解析规则为：只有值精确等于字符串 `false` 时连接后端；未设置或其他值均使用模拟模式。改动 `.env.local` 后必须重启 Vite。
-
-连接后端不代表真实 AI 或真实知乎检索。后端当前也可能返回 `demo: true` 演示卡片和规则建议。
-
-## 启动后端进行联调
-
-在另一个 PowerShell 终端中启动后端：
+在另一个终端中：
 
 ```powershell
-cd C:\Users\lenovo\Documents\Zhihu-Hackathon-team\kanshan-snow-hut
+cd C:\Users\lenovo\Documents\Zhihu-Hackathon-release\kanshan-snow-hut
 npm.cmd ci
 npm.cmd run dev
 ```
 
-后端监听 `http://localhost:8787`。前端 Vite 配置会将 `/api` 代理到 `http://localhost:8787`；部署时 H5 与 `/api` 应同源。不要在前端目录运行后端命令，也不要在后端目录安装前端依赖。
+后端在 8787 提供服务。若使用需要知乎直答的真实对话，后端本地 `.env.local` 必须配置 `ZHIHU_ACCESS_SECRET` 和可用模型；文件受忽略规则保护，不要提交。前后端依赖分别安装。
 
-## API 契约与限制
+## 模式说明
 
-根目录 [API.md](../API.md) 是接口契约唯一维护版本，`frontend/API.md` 仅提供链接入口。新版 `POST /api/exchange` 要求 `exploreId`，`selectedCardIds` 仅为本轮 `cards.fox` 的选中 ID 数组且允许空数组；后端应校验任务与卡片归属。API 文档是目标契约，不代表后端实现已上线。后端会话隔离及持久化应以实际服务实现为准；后端当前进程内存手账重启会清空。后端不兼容新版契约时，连接模式下相关请求可能返回业务错误，前端会显示错误，不会将其伪装成成功。
+`frontend/.env.example` 不含凭据。将其复制为 `.env.local` 后设置 `VITE_USE_MOCK=true`（默认）或 `false`。只有值精确为 `false` 时，旧版目标探索/交换/手账流程连接后端；其他值使用前端演示服务。修改后重启 Vite。
 
-模拟分析是基于反馈文本的演示规则，不是大模型。模拟卡片会标为“演示”，不计入真实检索数；模拟手账只保存在当前浏览器，不会自动上传。服务端数据来源、匿名会话隔离和持久化不能由前端连接状态推断。视觉素材仍为占位文件。
+**V6.1 自然文字聊天始终调用服务端 `GET/POST /api/conversation`，不会因模拟开关或凭据缺失回退到 mock。** 服务端不可用或凭据未配置时，界面显示实际错误。聊天用服务端匿名会话 Cookie 恢复历史；浏览器只保存 conversationId、草稿、阅读位置及未完成重试信息。ConversationId 不是身份凭据。
+
+后端返回演示卡、规则建议等内容时，连接成功不代表真实知乎检索或真实 AI。前端旧版目标探索仍可从背包单独打开，不是自然聊天的前置步骤；视觉场景/角色仍使用占位图，素材路径集中在 `src/sceneAssets.js`。
+
+## 契约与限制
+
+仓库根目录 [API.md](../API.md) 是唯一共享契约，`frontend/API.md` 仅是链接入口。conversation API 的请求、响应、冲突码和恢复规则以根目录契约及后端实现为准。匿名会话依赖同源 Cookie；会话隔离和数据库生命周期由后端负责，前端不宣称私有或永久保存。
+
+开发环境通过 Vite 代理；部署 H5 与 `/api` 应保持同源。未实现的录音/转写与 Reaction 不可用。完整浏览器人工验收尚未完成。
 
 ## 构建
 
@@ -52,4 +47,4 @@ npm.cmd run dev
 npm.cmd run build
 ```
 
-生产构建输出到 `frontend/dist/`，该目录不应提交。
+构建产物位于 `dist/`，不应提交。

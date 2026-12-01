@@ -6,7 +6,8 @@ export default defineConfig({
   plugins: [react()],
   server: {
     host: true,
-    port: 5173,
+    port: 5174,
+    strictPort: true,
     // E 负责 server/，前端通过 /api 代理过去；联调前先走本地 mock
     proxy: {
       '/api': {

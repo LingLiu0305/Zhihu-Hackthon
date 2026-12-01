@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSnowhouse } from './state/store.jsx'
 import { Action, Panel } from './state/machine.js'
+import { useConversation } from './state/useConversation.js'
 import * as api from './services/api.js'
 import Scene from './components/Scene.jsx'
 import ChatPanel from './components/ChatPanel.jsx'
+import ConversationPanel from './components/ConversationPanelRemote.jsx'
 import NotePanel from './components/NotePanel.jsx'
 import BackpackPanel from './components/BackpackPanel.jsx'
 import JournalPanel from './components/JournalPanel.jsx'
@@ -23,6 +25,7 @@ function writeActiveExplore(value) {
 
 export default function App() {
   const { state, dispatch } = useSnowhouse()
+  const conversation = useConversation()
   const task = useRef(null)
   const generation = useRef(0)
   const restoreStarted = useRef(false)
@@ -200,14 +203,18 @@ export default function App() {
   }
 
   const retry = () => explore()
+  useEffect(() => {
+    if (state.panel === Panel.CHAT && conversation.state.conversationStatus.status === 'idle') conversation.openConversation()
+  }, [state.panel, conversation.state.conversationStatus.status, conversation.openConversation])
+
   const open = panel => dispatch({ type: Action.OPEN_PANEL, panel })
   const close = () => dispatch({ type: Action.CLOSE_PANEL })
   const toggleCard = (side, id) => { invalidateAnalysis(); dispatch({ type: Action.TOGGLE_CARD, side, id }) }
 
-  return <div className="stage"><div className="status-bar">{api.USE_MOCK ? '模拟模式' : '已连接后端（服务可能返回演示数据）'}{state.loading ? ' · 处理中' : ''}</div><Scene fox={state.fox} onOpen={open}/>
-    {state.panel === Panel.CHAT && <ChatPanel onClose={close} onConfirm={startGoal} loading={stage === 'goal-loading'} exploring={stage === 'exploring'} goalDraft={goalDraft} onExplore={explore} error={error}/>}
+  return <div className="stage"><div className="status-bar">文字聊天使用服务端接口 · 旧版探索：{api.USE_MOCK ? '模拟模式' : '已连接后端（服务可能返回演示数据）'}{state.loading ? ' · 处理中' : ''}</div><Scene fox={state.fox} onOpen={open}/><p className="home-legacy-note">文字聊天可直接使用；目标探索、知识卡和手账保留为独立旧版入口</p><ConversationPanel open={state.panel === Panel.CHAT} onClose={close} {...conversation}/>
+    {state.panel === Panel.EXPLORE && <ChatPanel onClose={close} onConfirm={startGoal} loading={stage === 'goal-loading'} exploring={stage === 'exploring'} goalDraft={goalDraft} onExplore={explore} error={error}/>}
     {state.panel === Panel.NOTE && <NotePanel cardMode={state.cardMode} onClose={close} note={state.note} fox={state.fox} cards={state.cards} error={error} onRetry={retry} mock={api.USE_MOCK} feedback={feedback} onFeedback={updateFeedback} goal={state.goal} onGoBackpack={() => open(Panel.BACKPACK)}/>}
-    {state.panel === Panel.BACKPACK && <BackpackPanel cardMode={state.cardMode} onClose={close} fox={state.fox} cards={state.cards} selected={state.selected} analysis={stage === 'analyzed' ? state.analysis : null} analysisRevision={analysisRevision} analysisFeedback={analysisFeedback} loading={stage === 'analyzing'} saving={saving} feedback={feedback} onFeedback={updateFeedback} onToggle={toggleCard} onSubmit={analyze} onSave={save} error={error} goal={state.goal}/>}
+    {state.panel === Panel.BACKPACK && <BackpackPanel cardMode={state.cardMode} onClose={close} fox={state.fox} cards={state.cards} selected={state.selected} onOpenExplore={() => open(Panel.EXPLORE)} analysis={stage === 'analyzed' ? state.analysis : null} analysisRevision={analysisRevision} analysisFeedback={analysisFeedback} loading={stage === 'analyzing'} saving={saving} feedback={feedback} onFeedback={updateFeedback} onToggle={toggleCard} onSubmit={analyze} onSave={save} error={error} goal={state.goal}/>}
     {state.panel === Panel.JOURNAL && <JournalPanel onClose={close} journal={state.journal} onReset={() => { cancel(); invalidateAnalysis(); try { localStorage.removeItem(ACTIVE_EXPLORE_KEY) } catch {} dispatch({ type: Action.RESET }); setStage('idle'); setGoalDraft(null); setFeedback('') }} mock={api.USE_MOCK}/>}
   </div>
 }
