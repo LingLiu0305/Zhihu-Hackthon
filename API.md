@@ -9,6 +9,35 @@
 - 开发环境 Vite 将 `/api` 代理到 `http://localhost:8787`；部署时 H5 与 `/api` 同源，以便使用服务端匿名会话 Cookie。
 - 无真实来源的卡片必须 `demo: true`，不得宣传为真实知乎检索或真实 AI 结果。`demo: true` 卡不计入真实 `cardsFound`。
 
+## V6.1 文字对话
+
+### `GET /api/conversation` — 初始化会话或恢复对话
+
+打开聊天时，若本地有 `conversationId`，请求 `GET /api/conversation?id={conversationId}`。成功时 `data` 返回 `{ conversationId, messages }`，消息按发送顺序排列。未知或不属于当前匿名会话的对话均返回 HTTP 404 / `CONVERSATION_NOT_FOUND`。
+
+没有本地对话 ID 时，请求 `GET /api/conversation`，等待浏览器收到匿名会话 Cookie，再允许首次发送。此请求返回 `{ "conversationId": null, "messages": [] }`。这样首次发送超时、浏览器没有收到发送回执时，仍可在同一匿名会话里安全重试。接口走同源 `/api`，浏览器自动携带 Cookie。
+
+### `POST /api/conversation` — 发一条文字消息并获取回复
+
+首条消息省略 `conversationId`：
+
+```json
+{ "requestId": "一条消息对应一个 UUID", "content": "我最近发现自己很喜欢下雨天。" }
+```
+
+追问时带上首次响应的 `conversationId`，为新消息生成新的 `requestId`：
+
+```json
+{ "conversationId": "conv_服务端返回的UUID", "requestId": "另一条消息的 UUID", "content": "你也喜欢这种声音吗？" }
+```
+
+成功时 `data` 返回 `{ conversationId, requestId, userMessage, assistantMessage }`。两条消息各有 `{ messageId, role, content, createdAt }`，角色分别为 `user` 和 `assistant`，时间为 ISO 8601 UTC。回复为正文字符串，前端按文本渲染。服务端保存整轮消息后才返回成功，对话存在 SQLite，前端可保存 ID 以恢复历史。模型每次接收最近 6 个已完成的往返和当前消息，历史消息送入模型时每条最多 2000 个字符。
+
+- `content` 去首尾空白后为 1–2000 个字符，`requestId` 为 1–128 个字符。每条新消息使用新 ID，同一条消息重试原样重发，包括首次请求仍省略对话 ID。成功的请求重复发送会返回原来的消息 ID。
+- 同一对话逐条发送。HTTP 409 / `CONVERSATION_CHANGED` 表示另一条消息已写入，先 GET 最新对话，再用原请求重试。HTTP 409 / `REQUEST_CONFLICT` 表示同一请求 ID 被用于其他内容或对话。编辑失败消息后再次发送时，生成新请求 ID。
+- 遇到网络或模型错误保留用户文本并提供重试。HTTP 404 时允许开始新对话，并保留待发文本。关闭聊天浮层时保留草稿、对话 ID 和阅读位置。
+- 体验验收可用「我想聊下雨天」接「你也喜欢这种声音吗？」来检查回复是否承接前文，并刷新确认两轮消息仍在。目标确认、知识检索、选卡和手账都独立于文字对话。
+
 ## 双方确认的目标契约
 
 ### 1. `POST /api/goal` — 确认共同目标
