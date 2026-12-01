@@ -1,0 +1,47 @@
+{
+  "version": "V6.1",
+  "baseTokens": "../design-system/tokens.json",
+  "composer": {
+    "height": 56,
+    "font": "body",
+    "micIcon": 24,
+    "micHit": 44,
+    "sendHit": 44,
+    "gesture": "点击即录音，不切模式、不长按"
+  },
+  "stateIds": [
+    "V01",
+    "V02",
+    "V03",
+    "V04",
+    "V05",
+    "V06"
+  ],
+  "reactionSpec": "../design-system/语音输入_Reaction规范.md",
+  "separation": "Reaction 仅接收录音状态/声音活动/停顿事件；角色锚点、比例、气泡位置由场景布局配置；不绑定控制面板坐标",
+  "draft": "取消恢复原草稿；转写追加并保留草稿，不覆盖处理中用户修改；结果可编辑，明确发送前不提交",
+  "recordingLayout": "../reference/states/V02_沉浸式录音中.jpg",
+  "highFidelityTodo": "底部白色控制面板视觉权重略高；高保真阶段优化，本轮不调整",
+  "parameterPolicy": "已确认 Reaction 触发逻辑、文案和规格保留；频率、阈值与动效数值为开发初始值，待实机调优",
+  "figma": {
+    "file": "https://www.figma.com/design/kEs1R3JRNie6IL7BLMAiqy",
+    "inputMain": "3:31",
+    "recordingFrame": "6:425",
+    "recordingControls": "10:442",
+    "micRect": [
+      244,
+      6,
+      44,
+      44
+    ],
+    "implementedInstances": [
+      "01",
+      "04",
+      "05",
+      "07",
+      "08",
+      "13"
+    ],
+    "status": "母组件与6个现有实例已更新；其他交流界面制作时复用；录音原型不代表真实识别"
+  }
+}
