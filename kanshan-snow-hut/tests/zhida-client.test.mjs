@@ -60,6 +60,23 @@ test('sends zhida-fast-1p5 as non-streaming and returns validated JSON', async (
   assert.deepEqual(result.usedCardIds, ['zhihu-round-card'])
 })
 
+test('includes the user supplied attempted action in review context', async () => {
+  let requestBody
+  await requestZhidaAnalysis({
+    goal: { question: '改善睡眠', intent: '减少晚睡' },
+    feedback: '换平板继续刷',
+    attemptedAction: '把手机放到卧室外',
+    selectedCards: [],
+  }, {
+    env: { ZHIHU_ACCESS_SECRET: 'test-secret', ZHIHU_ZHIDA_MODEL: 'zhida-fast-1p5' },
+    fetchImpl: async (_url, options) => {
+      requestBody = JSON.parse(options.body)
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ analysis: '分析', suggestion: '建议', reason: '理由', usedCardIds: [] }) } }] })
+    },
+  })
+  assert.match(requestBody.messages.at(-1).content, /把手机放到卧室外/)
+})
+
 test('allows empty selected cards and requires empty usedCardIds', async () => {
   await assert.doesNotReject(() => requestZhidaAnalysis({ goal, feedback: '作业做到凌晨一点', selectedCards: [] }, {
     env: { ZHIHU_ACCESS_SECRET: 'secret-for-test' },

@@ -35,6 +35,21 @@ export type ExploreRecord = {
   updatedAt: number
 }
 
+export type ConversationMessage<Role extends 'user' | 'assistant'> = {
+  messageId: string
+  role: Role
+  content: string
+  createdAt: string
+}
+
+export type ConversationTurn = {
+  conversationId: string
+  requestId: string
+  startsConversation: boolean
+  userMessage: ConversationMessage<'user'>
+  assistantMessage: ConversationMessage<'assistant'>
+}
+
 export type Store = {
   path: string
   close(): void
@@ -52,8 +67,11 @@ export type Store = {
   claimNext(options?: { now?: number; leaseMs?: number; maxAttempts?: number; maxQueueAgeMs?: number }): (ExploreRecord & { leaseToken: string }) | null
   finishExploration(input: { id: string; leaseToken: string; cards: KnowledgeCard[]; cardMode?: CardMode; now?: number }): boolean
   failExploration(input: { id: string; leaseToken: string; message: string; now?: number }): boolean
-  addJournalEntry(input: { sessionId: string; entryId?: string; exploreId?: string | null; entry: Record<string, string>; now?: number }): string
-  listJournal(sessionId: string): Record<string, string>[]
+  addJournalEntry(input: { sessionId: string; entryId?: string; exploreId?: string | null; entry: Record<string, unknown>; now?: number }): { entryId: string; entry: Record<string, unknown>; created: boolean }
+  listJournal(sessionId: string): Record<string, unknown>[]
+  getConversationTurn(sessionId: string, requestId: string): ConversationTurn | null
+  listConversationTurns(sessionId: string, conversationId: string, limit?: number): ConversationTurn[]
+  appendConversationTurn(input: { sessionId: string; previousMessageId: string | null; turn: ConversationTurn }): ConversationTurn
 }
 
 export function defaultDatabasePath(env?: Record<string, string | undefined>): string

@@ -31,6 +31,20 @@ test('isolates exploration and journal records by anonymous session', () => {
   store.close()
 })
 
+test('journal retries with the same entry ID are idempotent and conflicting content is rejected', () => {
+  const store = createStore(join(temp, 'journal-idempotency.sqlite'))
+  const entry = { goal: 'q', tried: 't', analysis: 'a', next: 'n', time: 'time', references: [] }
+  assert.equal(store.addJournalEntry({ sessionId: 'session-a', entryId: 'entry-1', entry }).created, true)
+  assert.deepEqual(store.addJournalEntry({ sessionId: 'session-a', entryId: 'entry-1', entry }), {
+    entryId: 'entry-1', entry, created: false,
+  })
+  assert.throws(() => store.addJournalEntry({
+    sessionId: 'session-a', entryId: 'entry-1', entry: { ...entry, next: 'different' },
+  }), { code: 'REQUEST_CONFLICT' })
+  assert.equal(store.listJournal('session-a').length, 1)
+  store.close()
+})
+
 test('deduplicates a request ID within a session and rejects conflicting goals', () => {
   const store = createStore(join(temp, 'idempotency.sqlite'))
   const first = store.createExploration({ id: 'exp-a', sessionId: 'session-a', requestId: 'req-a', goal: { question: 'a', intent: 'i' } })

@@ -53,6 +53,10 @@ KANSHAN_CARD_MODEL_JSON_SCHEMA=true
 
 设置 `ZHIHU_ZHIDA_MODE=demo` 可显式使用本地规则样例；默认值 `api` 会调用知乎直答，上游失败时返回错误，不会静默回退。`ZHIHU_ZHIDA_MODEL` 可切换为当前账号获授权的知乎直答模型。
 
+V6.1 文字对话使用 `GET/POST /api/conversation`，契约见根目录 [API.md](../API.md#v61-文字对话)。本地联调只需启动 API、设置服务端 `ZHIHU_ACCESS_SECRET`，并使用支持上下文的 `ZHIHU_ZHIDA_MODEL`（默认 `zhida-fast-1p5`）。对话直接调用知乎直答，上游失败返回错误，`ZHIHU_ZHIDA_MODE` 仅作用于交换分析。对话记录随现有 SQLite 数据库保存，API 启动时自动执行新增表迁移。
+
+手账保存可带 `entryId`、`exploreId` 与 `usedCardIds`。前端应在重试时复用 `entryId`，保存成功后使用服务端返回的 `entry` 更新列表。服务端会从本轮探索记录补入原回答地址和引用卡片快照，旧条目仍可读取。交换分析可带 `attemptedAction`，将用户实际尝试的方法一并交给知乎直答。
+
 `npm run worker` 与 `npm run db:init` 会读取 `.env.local`，因此 API 和 worker 会使用同一个 `KANSHAN_DB_PATH`。部署环境应直接注入环境变量并为数据库目录挂载持久卷。
 
 ## 当前行为与限制
