@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import CardModeLabel from './CardModeLabel.jsx'
 import { FoxStatus } from '../state/machine.js'
 
 function Card({ data, on, onClick }) {
@@ -11,7 +12,7 @@ function Card({ data, on, onClick }) {
   </button>
 }
 
-export default function BackpackPanel({ onClose, fox, cards, selected, analysis, analysisRevision, analysisFeedback, loading, saving, onToggle, onSubmit, onSave, feedback, onFeedback, error, goal }) {
+export default function BackpackPanel({ onClose, fox, cards, selected, analysis, analysisRevision, analysisFeedback, loading, saving, onToggle, onSubmit, onSave, feedback, onFeedback, error, goal, cardMode }) {
   const [next, setNext] = useState('')
   const [accepted, setAccepted] = useState(false)
   useEffect(() => { setNext(analysis?.suggestion || ''); setAccepted(false) }, [analysisRevision, analysis?.suggestion])
@@ -24,7 +25,7 @@ export default function BackpackPanel({ onClose, fox, cards, selected, analysis,
     <div className="row"><button className="btn btn--ghost" onClick={() => onFeedback('放远手机后换平板继续刷')}>反馈 A：换平板继续刷</button><button className="btn btn--ghost" onClick={() => onFeedback('没刷手机，但作业做到凌晨一点')}>反馈 B：作业做到凌晨一点</button></div>
     <label>今晚的实践反馈<textarea rows={3} value={feedback} onChange={e => onFeedback(e.target.value)} placeholder="记录实际情况" /></label>
     {error && <p className="error-box">{error}</p>}
-    <h3>看山的知识卡</h3>{cards.fox.length ? cards.fox.map(card => <Card key={card.id} data={card} on={selected.fox.includes(card.id)} onClick={() => onToggle('fox', card.id)}/>) : <p>本次没有知识卡，也可以继续分析。</p>}
+    <h3>看山的知识卡 {ready && <CardModeLabel cardMode={cardMode}/>}</h3>{cards.fox.length ? cards.fox.map(card => <Card key={card.id} data={card} on={selected.fox.includes(card.id)} onClick={() => onToggle('fox', card.id)}/>) : <p>本次没有知识卡，也可以继续分析。</p>}
     {cards.user.map(card => <Card key={card.id} data={card} on={selected.user.includes(card.id)} onClick={() => onToggle('user', card.id)}/>)}
     <button className="btn btn--full" disabled={!ready || loading || !feedback.trim()} onClick={() => onSubmit(feedback)}>{loading ? '正在分析…' : '提交反馈并分析'}</button>
     {analysis && <div className="note-board"><b>分析</b>{analysis.demo && <span className="demo-tag">规则样例</span>}<p>{analysis.text}</p>

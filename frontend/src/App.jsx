@@ -88,7 +88,7 @@ export default function App() {
           }
         } })
         if (!active || generationId !== generation.current) return
-        dispatch({ type: Action.RETURN, cards: result.cards })
+        dispatch({ type: Action.RETURN, cards: result.cards, cardMode: result.cardMode })
         dispatch({ type: Action.UPDATE_NOTE, note: { cardsFound: result.cardsFound } })
         setStage('returned')
       } catch (e) {
@@ -147,7 +147,7 @@ export default function App() {
         if (generationId === generation.current) dispatch({ type: Action.UPDATE_NOTE, note })
       } })
       if (generationId !== generation.current) return
-      dispatch({ type: Action.RETURN, cards: result.cards })
+      dispatch({ type: Action.RETURN, cards: result.cards, cardMode: result.cardMode })
       dispatch({ type: Action.UPDATE_NOTE, note: { cardsFound: result.cardsFound } })
       setStage('returned')
     } catch (e) {
@@ -206,8 +206,8 @@ export default function App() {
 
   return <div className="stage"><div className="status-bar">{api.USE_MOCK ? '模拟模式' : '已连接后端（服务可能返回演示数据）'}{state.loading ? ' · 处理中' : ''}</div><Scene fox={state.fox} onOpen={open}/>
     {state.panel === Panel.CHAT && <ChatPanel onClose={close} onConfirm={startGoal} loading={stage === 'goal-loading'} exploring={stage === 'exploring'} goalDraft={goalDraft} onExplore={explore} error={error}/>}
-    {state.panel === Panel.NOTE && <NotePanel onClose={close} note={state.note} fox={state.fox} cards={state.cards} error={error} onRetry={retry} mock={api.USE_MOCK} feedback={feedback} onFeedback={updateFeedback} goal={state.goal} onGoBackpack={() => open(Panel.BACKPACK)}/>}
-    {state.panel === Panel.BACKPACK && <BackpackPanel onClose={close} fox={state.fox} cards={state.cards} selected={state.selected} analysis={stage === 'analyzed' ? state.analysis : null} analysisRevision={analysisRevision} analysisFeedback={analysisFeedback} loading={stage === 'analyzing'} saving={saving} feedback={feedback} onFeedback={updateFeedback} onToggle={toggleCard} onSubmit={analyze} onSave={save} error={error} goal={state.goal}/>}
+    {state.panel === Panel.NOTE && <NotePanel cardMode={state.cardMode} onClose={close} note={state.note} fox={state.fox} cards={state.cards} error={error} onRetry={retry} mock={api.USE_MOCK} feedback={feedback} onFeedback={updateFeedback} goal={state.goal} onGoBackpack={() => open(Panel.BACKPACK)}/>}
+    {state.panel === Panel.BACKPACK && <BackpackPanel cardMode={state.cardMode} onClose={close} fox={state.fox} cards={state.cards} selected={state.selected} analysis={stage === 'analyzed' ? state.analysis : null} analysisRevision={analysisRevision} analysisFeedback={analysisFeedback} loading={stage === 'analyzing'} saving={saving} feedback={feedback} onFeedback={updateFeedback} onToggle={toggleCard} onSubmit={analyze} onSave={save} error={error} goal={state.goal}/>}
     {state.panel === Panel.JOURNAL && <JournalPanel onClose={close} journal={state.journal} onReset={() => { cancel(); invalidateAnalysis(); try { localStorage.removeItem(ACTIVE_EXPLORE_KEY) } catch {} dispatch({ type: Action.RESET }); setStage('idle'); setGoalDraft(null); setFeedback('') }} mock={api.USE_MOCK}/>}
   </div>
 }
