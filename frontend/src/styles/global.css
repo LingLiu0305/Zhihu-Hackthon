@@ -150,9 +150,10 @@ textarea, input {
 /* Scene 的空白透明层不拦截物件点击，热点保留点击能力。 */
 .layer-bg, .layer-room, .layer-object, .layer-character { pointer-events: none; }
 .layer-object .hotspot, .layer-character .hotspot { pointer-events: auto; }
-.stage { width: min(100vw, 390px); height: min(100dvh, 844px); min-height: 0; }
-.overlay { position: absolute; }
-.panel { max-height: min(90%, 760px); padding-bottom: max(24px, env(safe-area-inset-bottom)); overscroll-behavior: contain; }
+.stage { width: min(100vw, 430px); height: 100vh; height: 100dvh; min-height: 0; }
+.overlay { position: absolute; inset: 0; z-index: 10; }
+.panel { position: relative; min-width: 0; max-height: min(94%, 760px); padding-bottom: max(24px, env(safe-area-inset-bottom)); overscroll-behavior: contain; }
+.panel .close { top: 10px; right: 16px; margin-top: 0; z-index: 1; }
 .card-button { display:block; width:100%; text-align:left; font:inherit; color:inherit; cursor:pointer; }
 .panel .row { flex-wrap:wrap; }
 @media (max-width: 600px) {
@@ -168,5 +169,6 @@ textarea, input {
 }
 @media (max-height: 600px) {
   .hotspot--bag, .hotspot--journal { bottom:5%; height:12%; }
-  .panel { max-height:94%; }
+  .hotspot--fox { top:46%; height:24%; }
+  .panel { max-height:96%; padding-top:12px; padding-bottom:max(16px, env(safe-area-inset-bottom)); }
 }

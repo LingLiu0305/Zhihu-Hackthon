@@ -2,8 +2,11 @@ import { mockGoal, mockCards, mockAnalysis } from './mock.js'
 
 export const USE_MOCK = import.meta.env?.VITE_USE_MOCK !== 'false'
 const wait = (ms, signal) => new Promise((resolve, reject) => {
-  const id = setTimeout(resolve, ms)
-  signal?.addEventListener('abort', () => { clearTimeout(id); reject(new DOMException('已取消', 'AbortError')) }, { once: true })
+  if (signal?.aborted) return reject(new DOMException('已取消', 'AbortError'))
+  const finish = () => { signal?.removeEventListener('abort', abort); resolve() }
+  const abort = () => { clearTimeout(id); signal?.removeEventListener('abort', abort); reject(new DOMException('已取消', 'AbortError')) }
+  const id = setTimeout(finish, ms)
+  signal?.addEventListener('abort', abort, { once: true })
 })
 export function unwrapResponse(body, status = 200, path = '/api') {
   if (status < 200 || status >= 300 || body?.ok === false) throw new Error(body?.error?.message || `接口 ${path} 请求失败（HTTP ${status}）`)
@@ -12,11 +15,30 @@ export function unwrapResponse(body, status = 200, path = '/api') {
 export function exchangePayload({ exploreId, feedback, selectedCardIds = [], goal }) {
   return { exploreId, feedback, selectedCardIds: selectedCardIds.filter(id => typeof id === 'string'), goal }
 }
-async function request(path, options = {}) {
-  const res = await fetch(path, { credentials: 'same-origin', ...options, headers: { 'Content-Type': 'application/json', ...options.headers } })
-  let body
-  try { body = await res.json() } catch { throw new Error(`接口 ${path} 返回了无法解析的数据（HTTP ${res.status}）`) }
-  return unwrapResponse(body, res.status, path)
+export async function request(path, options = {}, { timeoutMs } = {}) {
+  const controller = new AbortController()
+  const externalSignal = options.signal
+  let timedOut = false
+  let timeoutId
+  const abortFromCaller = () => controller.abort()
+  if (externalSignal?.aborted) controller.abort()
+  else externalSignal?.addEventListener('abort', abortFromCaller, { once: true })
+  if (timeoutMs) timeoutId = setTimeout(() => { timedOut = true; controller.abort() }, timeoutMs)
+  try {
+    const res = await fetch(path, { credentials: 'same-origin', ...options, signal: controller.signal, headers: { 'Content-Type': 'application/json', ...options.headers } })
+    let body
+    try { body = await res.json() } catch (error) {
+      if (timedOut) throw new Error(`接口 ${path} 请求超时，请重试`)
+      throw new Error(`接口 ${path} 返回了无法解析的数据（HTTP ${res.status}）：${error.message}`)
+    }
+    return unwrapResponse(body, res.status, path)
+  } catch (error) {
+    if (timedOut) throw new Error(`接口 ${path} 请求超时，请重试`)
+    throw error
+  } finally {
+    clearTimeout(timeoutId)
+    externalSignal?.removeEventListener('abort', abortFromCaller)
+  }
 }
 export async function postGoal(payload) {
   if (USE_MOCK) { await wait(250); return { goal: { ...mockGoal, question: payload.question }, tasks: { user: '今晚试一次把手机放远，并记录实际情况', fox: '整理关于减少睡前刷屏的演示建议' } } }
@@ -29,14 +51,17 @@ export async function postExplore({ goal, requestId }) {
 export async function pollStatus({ exploreId, onStep, signal }) {
   if (USE_MOCK) {
     for (const step of [{ status: 'exploring', location: '经验森林', currentTask: '整理睡前习惯建议', cardsFound: 0 }, { status: 'returned', location: '雪屋', currentTask: '演示资料已整理', cardsFound: 0 }]) { await wait(500, signal); onStep?.(step) }
-    return { cards: mockCards }
+    return { cards: mockCards, cardsFound: 0 }
   }
+  const deadline = Date.now() + 40000
   for (let i = 0; i < 40; i++) {
     if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
-    const data = await request(`/api/status?id=${encodeURIComponent(exploreId)}`, { signal }); onStep?.(data)
-    if (data.status === 'returned') return { cards: data.cards || { user: [], fox: [] }, cardsFound: data.cardsFound ?? 0 }
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) throw new Error('检索等待超时，请重试')
+    const data = await request(`/api/status?id=${encodeURIComponent(exploreId)}`, { signal }, { timeoutMs: Math.min(10000, remaining) }); onStep?.(data)
+    if (data.status === 'returned') return { cards: data.cards || { user: [], fox: [] }, cardsFound: data.cardsFound }
     if (data.status === 'error') throw new Error(data.message || '检索失败，请重试')
-    await wait(1000, signal)
+    await wait(Math.min(1000, Math.max(0, deadline - Date.now())), signal)
   }
   throw new Error('检索等待超时，请重试')
 }
