@@ -14,8 +14,7 @@ function Card({ data, on, onClick }) {
 
 export default function BackpackPanel({ onClose, fox, cards, selected, analysis, analysisRevision, analysisFeedback, loading, saving, onToggle, onSubmit, onSave, feedback, onFeedback, error, goal, cardMode }) {
   const [next, setNext] = useState('')
-  const [accepted, setAccepted] = useState(false)
-  useEffect(() => { setNext(analysis?.suggestion || ''); setAccepted(false) }, [analysisRevision, analysis?.suggestion])
+  useEffect(() => { setNext(analysis?.suggestion || '') }, [analysisRevision, analysis?.suggestion])
   const ready = [FoxStatus.RETURNED, FoxStatus.EXCHANGING, FoxStatus.SAVED].includes(fox)
   const citedCards = (analysis?.usedCardIds || []).map(id => cards.fox.find(card => card.id === id)).filter(Boolean)
 
@@ -29,10 +28,10 @@ export default function BackpackPanel({ onClose, fox, cards, selected, analysis,
     {cards.user.map(card => <Card key={card.id} data={card} on={selected.user.includes(card.id)} onClick={() => onToggle('user', card.id)}/>)}
     <button className="btn btn--full" disabled={!ready || loading || !feedback.trim()} onClick={() => onSubmit(feedback)}>{loading ? '正在分析…' : '提交反馈并分析'}</button>
     {analysis && <div className="note-board"><b>分析</b>{analysis.demo && <span className="demo-tag">规则样例</span>}<p>{analysis.text}</p>
-      <label>下一步建议<textarea value={next} onChange={e => { setNext(e.target.value); setAccepted(false) }} /></label><p>理由：{analysis.reason}</p>
+      <label>下一步建议<textarea value={next} onChange={e => setNext(e.target.value)} /></label><p>理由：{analysis.reason}</p>
       {citedCards.length > 0 && <div className="meta"><b>本次引用</b>{citedCards.map(card => <p key={card.id}>{card.sourceUrl ? <a href={card.sourceUrl} target="_blank" rel="noreferrer">{card.title} · 查看知乎原文</a> : <span>{card.title}{card.demo && ' · 演示卡'}</span>}</p>)}</div>}
-      <button className="btn" disabled={saving || !next.trim()} onClick={async () => { const ok = await onSave({ goal: goal?.question || '尝试改变熬夜习惯', tried: analysisFeedback || feedback, analysis: analysis.text, next: next.trim(), time: new Date().toISOString() }); setAccepted(ok === true) }}>{saving ? '保存中…' : '接受建议并保存'}</button>
-      <button className="btn btn--ghost" disabled={saving} onClick={() => { setAccepted(false); onClose() }}>拒绝，补充反馈</button>{accepted && <p>已保存手账。</p>}
+      <button className="btn" disabled={saving || !next.trim()} onClick={() => onSave({ goal: goal?.question || '尝试改变熬夜习惯', tried: analysisFeedback || feedback, analysis: analysis.text, next: next.trim(), time: new Date().toISOString() })}>{saving ? '保存中…' : '接受建议并保存'}</button>
+      <button className="btn btn--ghost" disabled={saving} onClick={onClose}>拒绝，补充反馈</button>
     </div>}
   </section></div>
 }
