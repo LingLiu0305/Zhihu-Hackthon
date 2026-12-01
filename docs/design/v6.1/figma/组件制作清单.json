@@ -1,0 +1,298 @@
+[
+  {
+    "name": "Control/Button",
+    "variants": [
+      "Kind=Primary/Secondary/Text",
+      "State=Default/Pressed/Focus/Disabled/Loading"
+    ],
+    "properties": [
+      "Label:TEXT",
+      "Icon:INSTANCE_SWAP",
+      "ShowIcon:BOOLEAN"
+    ],
+    "rule": "44px高；左右20；胶囊；Button文字",
+    "figmaStatus": "已有可编辑母组件；仅已使用状态落地，所列完整Variants/Properties仍为开发合同",
+    "actualNodeIds": [
+      "10:347",
+      "10:348"
+    ]
+  },
+  {
+    "name": "Control/IconButton",
+    "variants": [
+      "State=Default/Pressed/Focus/Disabled"
+    ],
+    "properties": [
+      "Icon:INSTANCE_SWAP",
+      "AccessibleName:TEXT"
+    ],
+    "rule": "44×44热区；图标20/1.5",
+    "figmaStatus": "已有可编辑母组件；仅已使用状态落地，所列完整Variants/Properties仍为开发合同",
+    "actualNodeIds": [
+      "3:28"
+    ]
+  },
+  {
+    "name": "Control/Tag",
+    "variants": [
+      "Tone=Surface/Knowledge/Experience"
+    ],
+    "properties": [
+      "Label:TEXT"
+    ],
+    "rule": "可见32；外层热区44；左右16",
+    "figmaStatus": "组件合同保留；完整Variants/Properties未逐项验收，勿视为全部完成"
+  },
+  {
+    "name": "Input/Conversation",
+    "variants": [
+      "State=Empty/Focused/Composing/Multiline/Sending/Error/Transcribing"
+    ],
+    "properties": [
+      "Draft:TEXT",
+      "Placeholder:TEXT",
+      "ShowMic:BOOLEAN"
+    ],
+    "rule": "350×56起；多行最大160；语音槽44；发送44",
+    "figmaStatus": "已有可编辑母组件；仅已使用状态落地，所列完整Variants/Properties仍为开发合同",
+    "actualNodeIds": [
+      "3:31"
+    ]
+  },
+  {
+    "name": "Input/Form",
+    "variants": [
+      "State=Empty/Focused/Multiline/Error"
+    ],
+    "properties": [
+      "Label:TEXT",
+      "Value:TEXT",
+      "Hint:TEXT"
+    ],
+    "rule": "无语音；内容自适应；16正文",
+    "figmaStatus": "组件合同保留；完整Variants/Properties未逐项验收，勿视为全部完成"
+  },
+  {
+    "name": "Speech/User",
+    "variants": [
+      "Length=Short/Long"
+    ],
+    "properties": [
+      "Content:TEXT"
+    ],
+    "rule": "Body16/26；padding16；radius16；stroke1",
+    "figmaStatus": "已有可编辑母组件；仅已使用状态落地，所列完整Variants/Properties仍为开发合同",
+    "actualNodeIds": [
+      "3:44"
+    ]
+  },
+  {
+    "name": "Speech/Kanshan",
+    "variants": [
+      "Emphasis=Body/Core",
+      "Tail=Down/Side/None"
+    ],
+    "properties": [
+      "Content:TEXT",
+      "Attribution:TEXT",
+      "ShowAttribution:BOOLEAN"
+    ],
+    "rule": "普通Body；核心H2；固定尾部与角色锚点关联",
+    "figmaStatus": "已有可编辑母组件；仅已使用状态落地，所列完整Variants/Properties仍为开发合同",
+    "actualNodeIds": [
+      "3:69",
+      "3:70",
+      "3:45",
+      "3:87"
+    ]
+  },
+  {
+    "name": "Knowledge/Card",
+    "variants": [
+      "State=Loading/Ready/Empty/Failed/SourceUnavailable"
+    ],
+    "properties": [
+      "Title:TEXT",
+      "Body:TEXT",
+      "Source:TEXT",
+      "Demo:BOOLEAN"
+    ],
+    "rule": "标题H3；Body正文；padding20；gap12；radius8",
+    "figmaStatus": "已有可编辑母组件；仅已使用状态落地，所列完整Variants/Properties仍为开发合同",
+    "actualNodeIds": [
+      "3:46"
+    ]
+  },
+  {
+    "name": "Knowledge/Source",
+    "variants": [
+      "State=Verified/Demo/Unavailable"
+    ],
+    "properties": [
+      "Title:TEXT",
+      "Url:TEXT",
+      "Condition:TEXT"
+    ],
+    "rule": "Caption来源；正文BodySmall；未核验禁用原文按钮",
+    "figmaStatus": "已有可编辑母组件；仅已使用状态落地，所列完整Variants/Properties仍为开发合同",
+    "actualNodeIds": [
+      "3:47"
+    ]
+  },
+  {
+    "name": "Experience/Card",
+    "variants": [
+      "State=Populated/Empty"
+    ],
+    "properties": [
+      "Label:TEXT",
+      "Content:TEXT"
+    ],
+    "rule": "经验色背景；Body；padding16；radius4",
+    "figmaStatus": "已有可编辑母组件；仅已使用状态落地，所列完整Variants/Properties仍为开发合同",
+    "actualNodeIds": [
+      "3:51"
+    ]
+  },
+  {
+    "name": "Object/Note",
+    "variants": [
+      "State=Available/Empty/Loading/Error"
+    ],
+    "properties": [
+      "Topic:TEXT",
+      "Excerpt:TEXT"
+    ],
+    "rule": "纸片radius4；装饰轻倾斜2°；文字不拆句",
+    "figmaStatus": "已有可编辑母组件；仅已使用状态落地，所列完整Variants/Properties仍为开发合同",
+    "actualNodeIds": [
+      "3:58"
+    ]
+  },
+  {
+    "name": "Object/Backpack",
+    "variants": [
+      "Side=Experience/Knowledge",
+      "State=Closed/Open/Loading/Empty"
+    ],
+    "properties": [
+      "Asset:INSTANCE_SWAP"
+    ],
+    "rule": "物件独立定位；内容不用强制对称；可选入口",
+    "figmaStatus": "已有可编辑母组件；仅已使用状态落地，所列完整Variants/Properties仍为开发合同",
+    "actualNodeIds": [
+      "3:62",
+      "3:63"
+    ]
+  },
+  {
+    "name": "Journal/Shell",
+    "variants": [
+      "State=Home/Detail/Empty"
+    ],
+    "properties": [
+      "Paper:INSTANCE_SWAP"
+    ],
+    "rule": "纸张、装订、内容分层；正文水平不旋转",
+    "figmaStatus": "组件合同保留；完整Variants/Properties未逐项验收，勿视为全部完成"
+  },
+  {
+    "name": "Journal/Entry",
+    "variants": [
+      "State=Saved/Editing/Saving/Failed/DeletedUndoable"
+    ],
+    "properties": [
+      "Date:TEXT",
+      "Title:TEXT",
+      "Content:TEXT"
+    ],
+    "rule": "内容主层级；日期Caption；操作从属",
+    "figmaStatus": "组件合同保留；完整Variants/Properties未逐项验收，勿视为全部完成"
+  },
+  {
+    "name": "Overlay/Panel",
+    "variants": [
+      "Kind=Paper/Dialog/Menu"
+    ],
+    "properties": [
+      "Title:TEXT",
+      "Body:TEXT"
+    ],
+    "rule": "padding16/20；同场景聚焦；不统一套底部抽屉",
+    "figmaStatus": "组件合同保留；完整Variants/Properties未逐项验收，勿视为全部完成"
+  },
+  {
+    "name": "Feedback/Status",
+    "variants": [
+      "State=Loading/Success/Error/Empty"
+    ],
+    "properties": [
+      "Title:TEXT",
+      "Message:TEXT",
+      "Action:TEXT"
+    ],
+    "rule": "保留已有内容；错误带恢复入口，不阻断交流",
+    "figmaStatus": "组件合同保留；完整Variants/Properties未逐项验收，勿视为全部完成"
+  },
+  {
+    "name": "Character/Asset",
+    "variants": [
+      "Pose=Idle/Standing/Greeting/Computer/Drowsy"
+    ],
+    "properties": [
+      "Artwork:INSTANCE_SWAP"
+    ],
+    "rule": "透明官方原帧；等比；脚底中心锚点",
+    "figmaStatus": "组件合同保留；完整Variants/Properties未逐项验收，勿视为全部完成"
+  },
+  {
+    "name": "Character/Reaction",
+    "variants": [
+      "State=Listening/Speaking/Pause/LongPause/Resumed/Stopped",
+      "ReducedMotion=True/False"
+    ],
+    "properties": [
+      "Bubble:TEXT",
+      "Artwork:INSTANCE_SWAP"
+    ],
+    "rule": "行为由录音事件驱动，布局由场景锚点配置；详见已确认规格",
+    "figmaStatus": "组件合同保留；完整Variants/Properties未逐项验收，勿视为全部完成"
+  },
+  {
+    "name": "Scene/Snowroom",
+    "variants": [
+      "Focus=Home/Conversation/Window/Reading/Voice"
+    ],
+    "properties": [
+      "Background:INSTANCE_SWAP"
+    ],
+    "rule": "390×844基准；独立环境层；UI不随背景裁切变形",
+    "figmaStatus": "组件合同保留；完整Variants/Properties未逐项验收，勿视为全部完成"
+  },
+  {
+    "name": "Voice/Controls",
+    "variants": [
+      "State=Recording/Transcribing/Error"
+    ],
+    "properties": [
+      "Timer:TEXT",
+      "Waveform:INSTANCE_SWAP"
+    ],
+    "rule": "最新V02白色实体面板；结束主操作；取消次操作；不自动发送",
+    "figmaStatus": "已有可编辑母组件；仅已使用状态落地，所列完整Variants/Properties仍为开发合同",
+    "actualNodeIds": [
+      "10:442"
+    ]
+  },
+  {
+    "name": "Navigation/Header",
+    "variants": [
+      "Close=True/False"
+    ],
+    "properties": [
+      "Title:TEXT"
+    ],
+    "rule": "标题H1；关闭44；系统安全区独立",
+    "figmaStatus": "组件合同保留；完整Variants/Properties未逐项验收，勿视为全部完成"
+  }
+]
