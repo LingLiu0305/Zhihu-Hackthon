@@ -3,7 +3,7 @@ import { getConversation, postConversation } from '../services/conversation.js'
 
 const STORAGE_KEY = 'kanshan-v61-server-conversation-v1'
 const NEW_SESSION = '__new__'
-const makeId = () => globalThis.crypto?.randomUUID?.() || `req-${Date.now()}-${Math.random().toString(36).slice(2)}`
+const makeId = () => globalThis.crypto?.randomUUID?.() || 'req-' + Date.now() + '-' + Math.random().toString(36).slice(2)
 const isConversationId = value => typeof value === 'string' && value.startsWith('conv_')
 const dedupeMessages = messages => {
   const seen = new Set()
@@ -22,30 +22,29 @@ function readSaved() {
       const legacyId = isConversationId(saved.conversationId) ? saved.conversationId : null
       const id = isConversationId(saved.activeConversationId) ? saved.activeConversationId : legacyId
       if (!Object.keys(sessions).length && (saved.draft || saved.readScrollTop !== undefined)) {
-        sessions[id || NEW_SESSION] = { draft: typeof saved.draft === 'string' ? saved.draft : '', readScrollTop: Number(saved.readScrollTop) || 0 }
+        sessions[id || NEW_SESSION] = { draft: typeof saved.draft === 'string' ? saved.draft : '', readScrollTop: Number(saved.readScrollTop) || 0, draftRevision: 0 }
       }
       const session = sessions[id || NEW_SESSION] || {}
-      return { conversationId: id, sessions, draft: typeof session.draft === 'string' ? session.draft : '', readScrollTop: Number(session.readScrollTop) || 0 }
+      return { conversationId: id, sessions, draft: typeof session.draft === 'string' ? session.draft : '', readScrollTop: Number(session.readScrollTop) || 0, draftRevision: Number(session.draftRevision) || 0 }
     }
   } catch { /* ignore damaged local preferences; server remains authoritative for messages */ }
-  return { conversationId: null, sessions: {}, draft: '', readScrollTop: 0 }
+  return { conversationId: null, sessions: {}, draft: '', readScrollTop: 0, draftRevision: 0 }
 }
 
 const saved = readSaved()
-const initial = {
+export const initialConversationState = {
   conversation: {
     conversationId: saved.conversationId,
     messages: saved.sessions[saved.conversationId || NEW_SESSION]?.pending
       ? [{ messageId: saved.sessions[saved.conversationId || NEW_SESSION].pending.optimisticId, role: 'user', content: saved.sessions[saved.conversationId || NEW_SESSION].pending.content, createdAt: new Date().toISOString(), pending: true }]
       : [],
     draft: saved.draft,
+    draftRevision: saved.draftRevision,
     readScrollTop: saved.readScrollTop,
   },
   sessions: saved.sessions,
   conversationStatus: {
-    status: 'idle',
-    error: null,
-    errorCode: null,
+    status: 'idle', error: null, errorCode: null,
     pendingMessage: saved.sessions[saved.conversationId || NEW_SESSION]?.pending || null,
   },
   retrieval: { status: 'idle', error: null },
@@ -54,41 +53,47 @@ const initial = {
   voice: { status: 'not_connected', error: null },
 }
 
-function remember(sessions, conversationId, draft, readScrollTop, pending = undefined) {
+function remember(sessions, conversationId, draft, readScrollTop, draftRevision, pending = undefined) {
   const key = conversationId || NEW_SESSION
   const previous = sessions[key] || {}
-  return { ...sessions, [key]: { draft, readScrollTop, pending: pending === undefined ? previous.pending || null : pending } }
+  return { ...sessions, [key]: { draft, readScrollTop, draftRevision, pending: pending === undefined ? previous.pending || null : pending } }
 }
 
-function reducer(state, action) {
+export function conversationReducer(state, action) {
   const key = state.conversation.conversationId || NEW_SESSION
   switch (action.type) {
-    case 'draft': return {
-      ...state,
-      conversation: { ...state.conversation, draft: action.value },
-      sessions: remember(state.sessions, key === NEW_SESSION ? null : key, action.value, state.conversation.readScrollTop),
+    case 'draft': {
+      const draftRevision = state.conversation.draftRevision + 1
+      return {
+        ...state,
+        conversation: { ...state.conversation, draft: action.value, draftRevision },
+        sessions: remember(state.sessions, key === NEW_SESSION ? null : key, action.value, state.conversation.readScrollTop, draftRevision),
+      }
     }
     case 'scroll': return {
       ...state,
       conversation: { ...state.conversation, readScrollTop: action.value },
-      sessions: remember(state.sessions, key === NEW_SESSION ? null : key, state.conversation.draft, action.value),
+      sessions: remember(state.sessions, key === NEW_SESSION ? null : key, state.conversation.draft, action.value, state.conversation.draftRevision),
     }
     case 'restore-start': return { ...state, conversationStatus: { ...state.conversationStatus, status: 'loading', error: null, errorCode: null } }
     case 'restore-success': {
       const serverMessages = dedupeMessages(action.messages)
       const previousSessionKey = state.conversation.conversationId || NEW_SESSION
-      const nextSession = state.sessions[action.conversationId] || state.sessions[previousSessionKey] || { draft: state.conversation.draft, readScrollTop: state.conversation.readScrollTop }
+      const nextSession = state.sessions[action.conversationId] || state.sessions[previousSessionKey] || {
+        draft: state.conversation.draft, readScrollTop: state.conversation.readScrollTop, draftRevision: state.conversation.draftRevision,
+      }
       const pending = nextSession.pending || state.conversationStatus.pendingMessage
-      const messages = pending && !serverMessages.some(message => message.role === 'user' && message.content === pending.content)
+      // History has no requestId relation. Keep the pending bubble until the original request is idempotently confirmed.
+      const messages = pending && !serverMessages.some(message => message.messageId === pending.optimisticId)
         ? [...serverMessages, { messageId: pending.optimisticId, role: 'user', content: pending.content, createdAt: new Date().toISOString(), pending: true }]
         : serverMessages
-      const sessions = remember(state.sessions, action.conversationId, nextSession.draft, nextSession.readScrollTop, pending)
+      const sessions = remember(state.sessions, action.conversationId, nextSession.draft, nextSession.readScrollTop, nextSession.draftRevision || 0, pending)
       return {
         ...state,
-        conversation: { conversationId: action.conversationId, messages, draft: nextSession.draft, readScrollTop: nextSession.readScrollTop },
+        conversation: { conversationId: action.conversationId, messages, draft: nextSession.draft, draftRevision: nextSession.draftRevision || 0, readScrollTop: nextSession.readScrollTop },
         sessions,
         conversationStatus: pending
-          ? { status: 'send_error', error: '上一条消息未收到服务端确认，可使用原请求编号安全重试。', errorCode: null, pendingMessage: pending }
+          ? { status: action.confirmPending === false ? 'send_error' : 'confirming', error: action.confirmPending === false ? action.error || '\u4e0a\u4e00\u6761\u6d88\u606f\u5c1a\u672a\u786e\u8ba4\uff0c\u53ef\u7528\u539f\u8bf7\u6c42\u91cd\u8bd5\u3002' : null, errorCode: action.code || null, pendingMessage: pending }
           : { status: 'ready', error: null, errorCode: null, pendingMessage: null },
       }
     }
@@ -96,13 +101,13 @@ function reducer(state, action) {
     case 'new-chat': {
       const sessions = {
         ...state.sessions,
-        [key]: { draft: state.conversation.draft, readScrollTop: state.conversation.readScrollTop, pending: state.conversationStatus.pendingMessage || state.sessions[key]?.pending || null },
-        [NEW_SESSION]: { draft: state.conversation.draft, readScrollTop: 0, pending: null },
+        [key]: { ...state.sessions[key], draft: state.conversation.draft, draftRevision: state.conversation.draftRevision, readScrollTop: state.conversation.readScrollTop, pending: state.conversationStatus.pendingMessage || state.sessions[key]?.pending || null },
+        [NEW_SESSION]: { draft: state.conversation.draft, draftRevision: state.conversation.draftRevision, readScrollTop: 0, pending: null },
       }
       const next = sessions[NEW_SESSION]
       return {
         ...state,
-        conversation: { conversationId: null, messages: [], draft: next.draft, readScrollTop: next.readScrollTop },
+        conversation: { conversationId: null, messages: [], draft: next.draft, draftRevision: next.draftRevision, readScrollTop: next.readScrollTop },
         sessions,
         conversationStatus: { status: 'idle', error: null, errorCode: null, pendingMessage: null },
       }
@@ -117,7 +122,7 @@ function reducer(state, action) {
       return {
         ...state,
         conversation: { ...state.conversation, messages },
-        sessions: remember(state.sessions, key === NEW_SESSION ? null : key, state.conversation.draft, state.conversation.readScrollTop, action.pending),
+        sessions: remember(state.sessions, key === NEW_SESSION ? null : key, state.conversation.draft, state.conversation.readScrollTop, state.conversation.draftRevision, action.pending),
         conversationStatus: { status: 'sending', error: null, errorCode: null, pendingMessage: action.pending },
       }
     }
@@ -126,17 +131,22 @@ function reducer(state, action) {
       const addOnce = (list, message) => list.some(item => item.messageId === message.messageId) ? list : [...list, message]
       let nextMessages = addOnce(messages, action.userMessage)
       nextMessages = addOnce(nextMessages, action.assistantMessage)
-      const draft = state.conversation.draft === action.sentContent ? '' : state.conversation.draft
+      const matchesDraftSnapshot = state.conversation.draftRevision === action.draftRevision && state.conversation.draft === action.draftSnapshot
+      const draft = matchesDraftSnapshot ? '' : state.conversation.draft
+      const draftRevision = matchesDraftSnapshot ? state.conversation.draftRevision + 1 : state.conversation.draftRevision
+      const sessions = remember(state.sessions, action.conversationId, draft, state.conversation.readScrollTop, draftRevision, null)
+      // A first-turn request migrates from __new__; clear its persisted pending marker to avoid a ghost bubble on later restore.
+      if (action.wasFirstTurn && sessions[NEW_SESSION]) sessions[NEW_SESSION] = { ...sessions[NEW_SESSION], pending: null }
       return {
         ...state,
-        conversation: { ...state.conversation, conversationId: action.conversationId, messages: nextMessages, draft },
-        sessions: remember(state.sessions, action.conversationId, draft, state.conversation.readScrollTop, null),
+        conversation: { ...state.conversation, conversationId: action.conversationId, messages: nextMessages, draft, draftRevision },
+        sessions,
         conversationStatus: { status: 'ready', error: null, errorCode: null, pendingMessage: null },
       }
     }
     case 'send-failure': return {
       ...state,
-      sessions: remember(state.sessions, key === NEW_SESSION ? null : key, state.conversation.draft, state.conversation.readScrollTop, action.pending),
+      sessions: remember(state.sessions, key === NEW_SESSION ? null : key, state.conversation.draft, state.conversation.readScrollTop, state.conversation.draftRevision, action.pending),
       conversationStatus: { status: 'send_error', error: action.error, errorCode: action.code || null, pendingMessage: action.pending },
     }
     default: return state
@@ -144,7 +154,7 @@ function reducer(state, action) {
 }
 
 export function useConversation() {
-  const [state, dispatch] = useReducer(reducer, initial)
+  const [state, dispatch] = useReducer(conversationReducer, initialConversationState)
   const generation = useRef(0)
   const controller = useRef(null)
   const restorePromise = useRef(false)
@@ -165,27 +175,66 @@ export function useConversation() {
   const setReadScrollTop = useCallback(value => dispatch({ type: 'scroll', value }), [])
 
   const openConversation = useCallback(async (force = false) => {
-    if (restorePromise.current || (!force && ['ready', 'sending'].includes(state.conversationStatus.status))) return
+    if (restorePromise.current || (!force && ['ready', 'sending', 'confirming'].includes(state.conversationStatus.status))) return
     restorePromise.current = true
     const requestGeneration = generation.current
     const conversationId = state.conversation.conversationId
     const requestController = new AbortController()
+    controller.current?.abort()
     controller.current = requestController
     dispatch({ type: 'restore-start' })
     try {
       const data = await getConversation(conversationId, { signal: requestController.signal })
       if (requestGeneration !== generation.current) return
+      const sessionKey = conversationId || NEW_SESSION
+      const pending = state.sessions[sessionKey]?.pending || state.conversationStatus.pendingMessage
       dispatch({ type: 'restore-success', conversationId: data.conversationId, messages: data.messages })
+      if (!pending) return
+      await sendRequest(pending, requestGeneration, requestController, true)
     } catch (error) {
       if (requestGeneration !== generation.current || requestController.signal.aborted) return
-      dispatch({ type: 'restore-failure', error: error.message || '恢复对话失败，请重试。', code: error.code })
+      dispatch({ type: 'restore-failure', error: error.message || '\u6062\u590d\u5bf9\u8bdd\u5931\u8d25\uff0c\u8bf7\u91cd\u8bd5\u3002', code: error.code })
     } finally {
-      if (controller.current === requestController) {
-        controller.current = null
-        restorePromise.current = false
-      }
+      if (controller.current === requestController) controller.current = null
+      restorePromise.current = false
     }
-  }, [state.conversation.conversationId, state.conversationStatus.status])
+  }, [state.conversation.conversationId, state.conversationStatus.pendingMessage, state.conversationStatus.status, state.sessions])
+
+  const sendRequest = useCallback(async (pending, requestGeneration, requestController, confirming = false) => {
+    if (sending.current) return
+    sending.current = true
+    controller.current = requestController
+    if (!confirming) dispatch({ type: 'send-start', pending, replaceMessageId: pending.replaceMessageId, optimistic: {
+      messageId: pending.optimisticId, role: 'user', content: pending.content, createdAt: new Date().toISOString(), pending: true,
+    } })
+    try {
+      const response = await postConversation({ requestId: pending.requestId, content: pending.content, conversationId: pending.conversationId, signal: requestController.signal })
+      if (requestGeneration !== generation.current) return
+      dispatch({
+        type: 'send-success', conversationId: response.conversationId,
+        userMessage: response.userMessage, assistantMessage: response.assistantMessage,
+        optimisticId: pending.optimisticId, draftSnapshot: pending.draftSnapshot, draftRevision: pending.draftRevision,
+        wasFirstTurn: !pending.conversationId,
+      })
+    } catch (error) {
+      if (requestGeneration !== generation.current || requestController.signal.aborted) return
+      if (error.code === 'CONVERSATION_CHANGED' && pending.conversationId) {
+        try {
+          const latest = await getConversation(pending.conversationId, { signal: requestController.signal })
+          if (requestGeneration !== generation.current) return
+          dispatch({ type: 'restore-success', conversationId: latest.conversationId, messages: latest.messages, confirmPending: false, error: '\u5bf9\u8bdd\u5386\u53f2\u5df2\u5237\u65b0\uff0c\u8bf7\u786e\u8ba4\u540e\u91cd\u8bd5\u539f\u6d88\u606f\u3002', code: error.code })
+        } catch (refreshError) {
+          if (requestGeneration !== generation.current || requestController.signal.aborted) return
+          dispatch({ type: 'send-failure', error: '\u5237\u65b0\u5bf9\u8bdd\u5386\u53f2\u5931\u8d25\uff1a' + refreshError.message, code: refreshError.code, pending })
+          return
+        }
+      }
+      dispatch({ type: 'send-failure', error: error.message || '\u53d1\u9001\u5931\u8d25\uff0c\u8bf7\u91cd\u8bd5\u3002', code: error.code, pending })
+    } finally {
+      if (requestGeneration === generation.current) sending.current = false
+      if (controller.current === requestController) controller.current = null
+    }
+  }, [])
 
   const newConversation = useCallback(() => {
     generation.current += 1
@@ -198,67 +247,26 @@ export function useConversation() {
 
   const send = useCallback(async (content = state.conversation.draft, retry = false) => {
     const text = retry ? state.conversationStatus.pendingMessage?.content : content.trim()
-    if (!text || sending.current || state.conversationStatus.status === 'loading') return
+    if (!text || sending.current || ['loading', 'confirming'].includes(state.conversationStatus.status)) return
     if (state.conversationStatus.status === 'restore_error') return
     if (state.conversationStatus.status === 'idle') {
       await openConversation()
       return
     }
     const previous = state.conversationStatus.pendingMessage
-    const usePrevious = retry || (previous && previous.content === text && state.conversationStatus.status === 'send_error')
+    const usePrevious = retry && !!previous
+    const draftSnapshot = previous?.draftSnapshot ?? state.conversation.draft
+    const draftRevision = previous?.draftRevision ?? state.conversation.draftRevision
     const request = usePrevious && previous ? previous : {
-      requestId: makeId(),
-      content: text,
-      conversationId: state.conversation.conversationId,
-      optimisticId: `local-${makeId()}`,
+      requestId: makeId(), content: text, conversationId: state.conversation.conversationId || undefined,
+      optimisticId: 'local-' + makeId(), draftSnapshot, draftRevision, replaceMessageId: previous?.optimisticId || null,
     }
-    if (!request) return
-
-    sending.current = true
     const requestGeneration = generation.current
     const requestController = new AbortController()
+    controller.current?.abort()
     controller.current = requestController
-    const optimistic = { messageId: request.optimisticId, role: 'user', content: request.content, createdAt: new Date().toISOString(), pending: true }
-    dispatch({
-      type: 'send-start', pending: request,
-      optimistic: usePrevious ? null : optimistic,
-      replaceMessageId: previous && !usePrevious ? previous.optimisticId : null,
-    })
-
-    try {
-      let response
-      try {
-        response = await postConversation({ ...request, signal: requestController.signal })
-      } catch (error) {
-        if (error.code !== 'CONVERSATION_CHANGED') throw error
-        const latest = await getConversation(request.conversationId, { signal: requestController.signal })
-        if (requestGeneration !== generation.current) return
-        dispatch({ type: 'restore-success', conversationId: latest.conversationId, messages: latest.messages })
-        dispatch({
-          type: 'send-failure',
-          code: 'CONVERSATION_CHANGED',
-          error: '对话已有新消息，已更新服务端历史。请确认后重试原消息。',
-          pending: request,
-        })
-        return
-      }
-      if (requestGeneration !== generation.current) return
-      dispatch({
-        type: 'send-success',
-        conversationId: response.conversationId,
-        userMessage: response.userMessage,
-        assistantMessage: response.assistantMessage,
-        optimisticId: request.optimisticId,
-        sentContent: request.content,
-      })
-    } catch (error) {
-      if (requestGeneration !== generation.current || requestController.signal.aborted) return
-      dispatch({ type: 'send-failure', error: error.message || '发送失败，请重试。', code: error.code, pending: request })
-    } finally {
-      if (controller.current === requestController) controller.current = null
-      if (requestGeneration === generation.current) sending.current = false
-    }
-  }, [openConversation, state.conversation.draft, state.conversation.conversationId, state.conversationStatus])
+    await sendRequest(request, requestGeneration, requestController)
+  }, [openConversation, sendRequest, state.conversation.draft, state.conversation.draftRevision, state.conversation.conversationId, state.conversationStatus])
 
   return { state, setDraft, setReadScrollTop, send, openConversation, newConversation }
 }
