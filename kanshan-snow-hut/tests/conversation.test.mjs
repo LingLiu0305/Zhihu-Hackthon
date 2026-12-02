@@ -21,13 +21,19 @@ process.env.KANSHAN_DB_PATH = dbPath
 process.env.ZHIHU_ACCESS_SECRET = 'test-secret'
 process.env.ZHIHU_ZHIDA_MODEL = 'zhida-fast-1p5'
 let handlers
+let routeStore
 test.before(async () => {
   handlers = await import('../app/api/conversation/route.ts').catch(error => {
     if (error.code === 'ERR_MODULE_NOT_FOUND' && error.url?.endsWith('/api/conversation/route.ts')) return null
     throw error
   })
+  ;({ store: routeStore } = await import('../lib/store-instance.mjs'))
 })
-test.after(() => rmSync(temp, { recursive: true, force: true }))
+test.after(async () => {
+  // All handlers are awaited by their tests; close the route singleton before removing its database.
+  routeStore?.close()
+  rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+})
 
 function request(body, { cookie, conversationId } = {}) {
   const url = new URL('http://localhost/api/conversation')
