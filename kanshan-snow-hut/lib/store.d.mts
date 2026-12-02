@@ -35,6 +35,21 @@ export type ExploreRecord = {
   updatedAt: number
 }
 
+export type ConversationMessage<Role extends 'user' | 'assistant'> = {
+  messageId: string
+  role: Role
+  content: string
+  createdAt: string
+}
+
+export type ConversationTurn = {
+  conversationId: string
+  requestId: string
+  startsConversation: boolean
+  userMessage: ConversationMessage<'user'>
+  assistantMessage: ConversationMessage<'assistant'>
+}
+
 export type Store = {
   path: string
   close(): void
@@ -54,6 +69,9 @@ export type Store = {
   failExploration(input: { id: string; leaseToken: string; message: string; now?: number }): boolean
   addJournalEntry(input: { sessionId: string; entryId?: string; exploreId?: string | null; entry: Record<string, string>; now?: number }): string
   listJournal(sessionId: string): Record<string, string>[]
+  getConversationTurn(sessionId: string, requestId: string): ConversationTurn | null
+  listConversationTurns(sessionId: string, conversationId: string, limit?: number): ConversationTurn[]
+  appendConversationTurn(input: { sessionId: string; previousMessageId: string | null; turn: ConversationTurn }): ConversationTurn
 }
 
 export function defaultDatabasePath(env?: Record<string, string | undefined>): string

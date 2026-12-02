@@ -5,7 +5,7 @@ export default function NotePanel({ onClose, note, fox, cards = { fox: [] }, err
   const [draft, setDraft] = useState(feedback)
   const sources = cards.fox || []
   const method = '今晚12点把手机放到床够不到的地方。'
-  return <div className="overlay" onClick={onClose}><section className="panel" onClick={e => e.stopPropagation()}><button className="close" onClick={onClose}>×</button><h2>看山的便签</h2>
+  return <div className="overlay" onClick={onClose}><section className="panel" onClick={e => e.stopPropagation()}><button className="close" onClick={onClose}>×</button><h2>看山的便签</h2><p className="legacy-feature-tag">旧版探索便签</p>
     {mock && <p className="meta">模拟状态与演示数据</p>}
     <div className="note-board"><b>共同目标：{goal?.question || '尝试改变熬夜习惯'}</b><p>实践方法：{method}</p>{note ? <>
       <p>状态：{note.status === 'returned' ? '已归来' : note.status === 'error' ? '出错' : note.status === 'exploring' ? '正在探索' : note.status}</p>

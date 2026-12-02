@@ -1,65 +1,43 @@
-// src/components/Scene.jsx —— 6 层图层叠放 + 点击热点
-// 美术未到时用占位背景和虚线热点；B/C 的素材放进 public/assets 后替换 img src 即可。
 import { FoxStatus } from '../state/machine.js'
-
+import { sceneAssets, sceneAssetUrl } from '../sceneAssets.js'
 export default function Scene({ fox, onOpen }) {
-  const foxAway = fox === FoxStatus.EXPLORING // 出门时角色消失，不跳地图
-
-  return (
-    <>
-      {/* 1 背景层 + 2 雪屋层（临时可合成一张）*/}
-      <div className="layer layer-bg">
-        {/* 替换为：<img src="/assets/backgrounds/room.webp" /> */}
-        <div className="placeholder-bg" />
-      </div>
-      <div className="layer layer-room">
-        <div className="placeholder-room" />
-      </div>
-
-      {/* 3 物件层：背包 / 手账 / 坐垫（独立点击区）*/}
-      <div className="layer layer-object">
-        <div className="hotspot hotspot--bag" onClick={() => onOpen('backpack')}>
-          背包
-        </div>
-        <div className="hotspot hotspot--journal" onClick={() => onOpen('journal')}>
-          手账
-        </div>
-        <div className="hotspot hotspot--cushion" title="陪坐">
-          坐垫
-        </div>
-      </div>
-
-      {/* 4 角色层：看山（出门时隐藏）*/}
-      <div className="layer layer-character">
-        {foxAway ? (
-          <div className="fox-away">看山出门啦，看看便签 →</div>
-        ) : (
-          <div className="hotspot hotspot--fox" onClick={() => onOpen('chat')}>
-            看山
-          </div>
-        )}
-      </div>
-
-      {/* 5 特效层：窗霜 / 雪花 / 灯光（独立，可擦除）*/}
-      <div className="layer layer-fx">{/* frost.png / snow */}</div>
-
-      {/* 6 UI 层热点：雪窗（整理问题）/ 便签 */}
-      <div className="layer layer-ui" style={{ pointerEvents: 'none' }}>
-        <div
-          className="hotspot hotspot--window"
-          style={{ pointerEvents: 'auto' }}
-          onClick={() => onOpen('chat')}
-        >
-          雪窗
-        </div>
-        <div
-          className="hotspot hotspot--note"
-          style={{ pointerEvents: 'auto' }}
-          onClick={() => onOpen('note')}
-        >
-          便签
-        </div>
-      </div>
-    </>
-  )
+  const foxAway = fox === FoxStatus.EXPLORING
+  const background = sceneAssetUrl(sceneAssets.background)
+  return <>
+    <div className="layer layer-bg">
+      {background
+        ? <img className="scene-asset-background" src={background} alt="" />
+        : <div className="placeholder-bg" />}
+    </div>
+    <div className="layer layer-room">{!background && <div className="placeholder-room" />}</div>
+    <div className="layer layer-object">
+      <button className="hotspot hotspot--bag" type="button" onClick={() => onOpen('backpack')}>
+        {sceneAssetUrl(sceneAssets.objects.personalBackpack) && <img className="scene-asset-object scene-asset-object--personal" src={sceneAssetUrl(sceneAssets.objects.personalBackpack)} alt="" />}
+        {sceneAssetUrl(sceneAssets.objects.knowledgeBackpack) && <img className="scene-asset-object scene-asset-object--knowledge" src={sceneAssetUrl(sceneAssets.objects.knowledgeBackpack)} alt="" />}
+        <span className="scene-hotspot-label">双背包</span>
+      </button>
+      <button className="hotspot hotspot--journal" type="button" onClick={() => onOpen('journal')}>
+        {sceneAssetUrl(sceneAssets.objects.journal) && <img className="scene-asset-object" src={sceneAssetUrl(sceneAssets.objects.journal)} alt="" />}
+        <span className="scene-hotspot-label">手账</span>
+      </button>
+    </div>
+    <div className="layer layer-character">
+      {foxAway ? <div className="fox-away">看山暂不在屋里</div> : <button className="hotspot hotspot--fox" type="button" onClick={() => onOpen('chat')}>
+        {sceneAssetUrl(sceneAssets.character.home) && <img className="scene-asset-character" src={sceneAssetUrl(sceneAssets.character.home)} alt="" />}
+        <span className="scene-hotspot-label">看山 · 开始交流</span>
+      </button>}
+    </div>
+    <div className="layer layer-fx" aria-hidden="true" />
+    <div className="layer layer-ui">
+      <button className="hotspot hotspot--window" type="button" onClick={() => onOpen('chat')}>
+        {sceneAssetUrl(sceneAssets.windowView) && <img className="scene-asset-object scene-asset-object--window-view" src={sceneAssetUrl(sceneAssets.windowView)} alt="" />}
+        {sceneAssetUrl(sceneAssets.objects.window) && <img className="scene-asset-object scene-asset-object--window" src={sceneAssetUrl(sceneAssets.objects.window)} alt="" />}
+        <span className="scene-hotspot-label">雪窗 · 开始交流</span>
+      </button>
+      <button className="hotspot hotspot--note" type="button" onClick={() => onOpen('note')}>
+        {sceneAssetUrl(sceneAssets.objects.note) && <img className="scene-asset-object" src={sceneAssetUrl(sceneAssets.objects.note)} alt="" />}
+        <span className="scene-hotspot-label">便签</span>
+      </button>
+    </div>
+  </>
 }

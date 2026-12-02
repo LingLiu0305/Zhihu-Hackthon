@@ -30,7 +30,7 @@ type ZhidaInput = {
   selectedCards: KnowledgeCard[];
 };
 
-export type ZhidaMessage = { role: "system" | "user"; content: string };
+export type ZhidaMessage = { role: "system" | "user" | "assistant"; content: string };
 
 export type ZhidaOptions = {
   env?: NodeJS.ProcessEnv;
@@ -113,7 +113,7 @@ function validateAnalysis(value: unknown, selectedIds: Set<string>): ZhidaAnalys
   };
 }
 
-async function requestZhidaContent(
+export async function requestZhidaContent(
   messages: ZhidaMessage[],
   options: ZhidaOptions = {},
 ): Promise<string> {
@@ -148,7 +148,7 @@ async function requestZhidaContent(
     throw new ZhidaClientError(
       "RETRIEVE_FAILED",
       timedOut
-        ? "知乎直答响应超时，请保留反馈后重试。"
+        ? "知乎直答响应超时，请稍后重试。"
         : "暂时无法连接知乎直答服务，请稍后重试。",
       timedOut ? 504 : 502,
     );
