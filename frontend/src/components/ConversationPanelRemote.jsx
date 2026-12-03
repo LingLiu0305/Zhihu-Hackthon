@@ -1,13 +1,94 @@
 import { useEffect, useRef } from 'react'
 import ConversationInput from './ConversationInput.jsx'
+import { sceneAssets, sceneAssetUrl } from '../sceneAssets.js'
+
+const FOCUSABLE = 'button:not(:disabled), textarea:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
 
 export default function ConversationPanelRemote({ open, onClose, state, setDraft, setReadScrollTop, send, openConversation, newConversation }) {
+  const overlayRef = useRef(null)
+  const panelRef = useRef(null)
   const scrollRef = useRef(null)
+  const returnFocus = useRef(null)
+  const inertedSiblings = useRef([])
   const nearBottom = useRef(true)
   const appliedInitialPosition = useRef(false)
   const conversation = state.conversation
   const status = state.conversationStatus
-  const sending = status.status === 'sending'
+  const sending = status.status === 'sending' || status.status === 'confirming'
+
+  useEffect(() => {
+    const overlay = overlayRef.current
+    if (!overlay) return
+    overlay.inert = !open
+    if (!open) return
+
+    returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const stage = overlay.parentElement
+    inertedSiblings.current = []
+    let branch = overlay
+    while (branch?.parentElement) {
+      const parent = branch.parentElement
+      for (const element of parent.children) {
+        if (element !== branch) inertedSiblings.current.push({ element, wasInert: element.inert })
+      }
+      if (parent === document.body) break
+      branch = parent
+    }
+    for (const { element } of inertedSiblings.current) element.inert = true
+
+    const panel = panelRef.current
+    const first = panel?.querySelector(FOCUSABLE)
+    ;(first || panel)?.focus()
+
+    return () => {
+      for (const { element, wasInert } of inertedSiblings.current) element.inert = wasInert
+      inertedSiblings.current = []
+      const previous = returnFocus.current
+      if (previous?.isConnected && !previous.inert) previous.focus()
+      else {
+        const fallback = stage
+        if (fallback) {
+          const hadTabIndex = fallback.hasAttribute('tabindex')
+          if (!hadTabIndex) fallback.setAttribute('tabindex', '-1')
+          fallback.focus()
+          if (!hadTabIndex) fallback.removeAttribute('tabindex')
+        }
+      }
+      returnFocus.current = null
+    }
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = event => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        onClose()
+        return
+      }
+      if (event.key !== 'Tab') return
+      const panel = panelRef.current
+      if (!panel) return
+      const items = [...panel.querySelectorAll(FOCUSABLE)].filter(element => element.getClientRects().length > 0)
+      if (!items.length) {
+        event.preventDefault()
+        panel.focus()
+        return
+      }
+      const first = items[0]
+      const last = items[items.length - 1]
+      if (event.shiftKey && (document.activeElement === first || !panel.contains(document.activeElement))) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && (document.activeElement === last || !panel.contains(document.activeElement))) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [open, onClose])
+
 
   useEffect(() => {
     const box = scrollRef.current
@@ -15,7 +96,7 @@ export default function ConversationPanelRemote({ open, onClose, state, setDraft
       appliedInitialPosition.current = false
       return
     }
-    if (!box || status.status === 'loading' || status.status === 'idle' || status.status === 'restore_error') return
+    if (!box || ['loading', 'idle', 'restore_error', 'confirming'].includes(status.status)) return
     if (!appliedInitialPosition.current) {
       box.scrollTop = conversation.readScrollTop
       appliedInitialPosition.current = true
@@ -31,20 +112,25 @@ export default function ConversationPanelRemote({ open, onClose, state, setDraft
     setReadScrollTop(box.scrollTop)
   }
 
-  return <div className={'conversation-overlay ' + (open ? 'is-open' : 'is-closed')}>
-    <section className="conversation-panel" aria-label="和看山聊天">
+  return <div ref={overlayRef} className={'conversation-overlay ' + (open ? 'is-open' : 'is-closed')} aria-hidden={!open}>
+    <section ref={panelRef} className="conversation-panel" role="dialog" aria-modal="true" aria-labelledby="conversation-title" tabIndex={-1}>
       <header className="conversation-header">
-        <div><p className="eyebrow">雪屋 · 自然交流</p><h1>和看山聊聊天</h1><p className="conversation-service-badge">连接服务端对话</p></div>
-        <button className="ks-button ks-button--secondary ks-button--icon conversation-close" type="button" onClick={onClose} aria-label="关闭交流">×</button>
+        <button className="conversation-nav-button conversation-nav-back" type="button" onClick={onClose} aria-label="返回雪屋"><img src={sceneAssetUrl(sceneAssets.icons.back)} alt="" /></button>
+        <h1 id="conversation-title">和看山聊着</h1>
+        <div className="conversation-nav-actions">
+          <button className="conversation-nav-button" type="button" disabled aria-label="历史入口尚未迁移" title="历史入口尚未迁移"><img src={sceneAssetUrl(sceneAssets.icons.history)} alt="" /></button>
+          <button className="conversation-nav-button" type="button" disabled aria-label="更多入口尚未迁移" title="更多入口尚未迁移">···</button>
+        </div>
       </header>
       <div className="conversation-messages" ref={scrollRef} onScroll={onScroll}>
         {status.status === 'idle' || status.status === 'loading'
           ? <p className="conversation-status" role="status">正在连接并恢复对话…</p>
           : null}
+        {status.status === 'confirming' && <p className="conversation-status" role="status">{'\u6b63\u5728\u786e\u8ba4\u4e0a\u4e00\u6761\u6d88\u606f\u2026'}</p>}
         {conversation.messages.map(message => <article key={message.messageId} className={'message message--' + message.role}>
           <span className="message-role">{message.role === 'user' ? '我' : '看山'}</span><p>{message.content}</p>
         </article>)}
-        {sending && <p className="conversation-status" role="status">看山正在回复…</p>}
+        {status.status === 'sending' && <p className="conversation-status" role="status">{'\u770b\u5c71\u6b63\u5728\u56de\u590d\u2026'}</p>}
         {status.status === 'restore_error' && <div className="conversation-error" role="alert">
           {status.errorCode === 'CONVERSATION_NOT_FOUND'
             ? <span>原会话已不可用。草稿仍保留在输入框中；可重试恢复，或明确开始新聊。</span>
@@ -63,8 +149,8 @@ export default function ConversationPanelRemote({ open, onClose, state, setDraft
           {['REQUEST_CONFLICT', 'CONVERSATION_NOT_FOUND'].includes(status.errorCode) && <button className="ks-button ks-button--secondary" type="button" onClick={newConversation}>保留草稿并开始新聊</button>}
         </div>}
       </div>
-      <ConversationInput value={conversation.draft} onChange={setDraft} onSend={() => send()} sending={sending || status.status === 'idle' || status.status === 'loading' || status.status === 'restore_error'} />
-      <p className="conversation-footnote">此浏览器仅存会话 ID、草稿、阅读位置和待重试请求；历史按服务端匿名 Cookie 恢复，conversationId 不是身份凭据。</p>
+      <ConversationInput value={conversation.draft} onChange={setDraft} onSend={() => send()} sending={sending || ['idle', 'loading', 'restore_error'].includes(status.status)} />
+      <p className="conversation-footnote">历史由服务端匿名会话恢复；历史列表尚未迁移</p>
     </section>
   </div>
 }
