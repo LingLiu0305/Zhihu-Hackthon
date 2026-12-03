@@ -1,28 +1,26 @@
-// Central manifest for B/C scene art. Set ready=true only after the actual file
-// is delivered into frontend/public; false entries keep placeholders without 404s.
-const pending = src => Object.freeze({ src, ready: false })
+// Replaceable V1 scene manifest: each layer has its own source and dimensions.
+const root = '/assets/main-menu-v1'
+const image = path => Object.freeze({ src: `${root}/${path}`, ready: true })
 
 export const sceneAssets = Object.freeze({
-  background: pending('/assets/backgrounds/room.webp'),
-  windowView: pending('/assets/backgrounds/snow-view.webp'),
-  character: Object.freeze({
-    home: pending('/assets/characters/fox-idle.png'),
-    conversation: pending('/assets/characters/fox-sit.png'),
-  }),
+  canvas: Object.freeze({ width: 853, height: 1844 }),
+  background: image('00_background/background.png'),
   objects: Object.freeze({
-    window: pending('/assets/objects/object-window.png'),
-    note: pending('/assets/objects/object-note.png'),
-    personalBackpack: pending('/assets/objects/bag-user.png'),
-    knowledgeBackpack: pending('/assets/objects/bag-fox.png'),
-    journal: pending('/assets/objects/journal.png'),
-    cushion: pending('/assets/objects/cushion.png'),
-    lamp: pending('/assets/objects/lamp.png'),
-    frost: pending('/assets/objects/frost.png'),
+    window: image('01_functions/window.png'),
+    memo: image('01_functions/memo.png'),
+    backpack: image('01_functions/backpack.png'),
+    journal: image('01_functions/journal.png'),
   }),
-  illustrations: Object.freeze({
-    noteForest: pending('/assets/illustrations/note-forest.png'),
-    noteValley: pending('/assets/illustrations/note-valley.png'),
-    noteLibrary: pending('/assets/illustrations/note-library.png'),
+  character: image('03_character/kanshan.png'),
+  labels: Object.freeze({
+    window: image('02_ui/window_label.png'),
+    memo: image('02_ui/memo_label.png'),
+    backpack: image('02_ui/backpack_label.png'),
+    journal: image('02_ui/journal_label.png'),
+  }),
+  icons: Object.freeze({
+    back: image('04_ui/back.svg'),
+    history: image('04_ui/history.svg'),
   }),
 })
 

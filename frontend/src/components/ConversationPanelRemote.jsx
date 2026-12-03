@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import ConversationInput from './ConversationInput.jsx'
+import { sceneAssets, sceneAssetUrl } from '../sceneAssets.js'
 
 const FOCUSABLE = 'button:not(:disabled), textarea:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
 
@@ -114,8 +115,12 @@ export default function ConversationPanelRemote({ open, onClose, state, setDraft
   return <div ref={overlayRef} className={'conversation-overlay ' + (open ? 'is-open' : 'is-closed')} aria-hidden={!open}>
     <section ref={panelRef} className="conversation-panel" role="dialog" aria-modal="true" aria-labelledby="conversation-title" tabIndex={-1}>
       <header className="conversation-header">
-        <div><p className="eyebrow">雪屋 · 自然交流</p><h1 id="conversation-title">和看山聊聊天</h1><p className="conversation-service-badge">连接服务端对话</p></div>
-        <button className="ks-button ks-button--secondary ks-button--icon conversation-close" type="button" onClick={onClose} aria-label="关闭交流">×</button>
+        <button className="conversation-nav-button conversation-nav-back" type="button" onClick={onClose} aria-label="返回雪屋"><img src={sceneAssetUrl(sceneAssets.icons.back)} alt="" /></button>
+        <h1 id="conversation-title">和看山聊着</h1>
+        <div className="conversation-nav-actions">
+          <button className="conversation-nav-button" type="button" disabled aria-label="历史入口尚未迁移" title="历史入口尚未迁移"><img src={sceneAssetUrl(sceneAssets.icons.history)} alt="" /></button>
+          <button className="conversation-nav-button" type="button" disabled aria-label="更多入口尚未迁移" title="更多入口尚未迁移">···</button>
+        </div>
       </header>
       <div className="conversation-messages" ref={scrollRef} onScroll={onScroll}>
         {status.status === 'idle' || status.status === 'loading'
@@ -145,7 +150,7 @@ export default function ConversationPanelRemote({ open, onClose, state, setDraft
         </div>}
       </div>
       <ConversationInput value={conversation.draft} onChange={setDraft} onSend={() => send()} sending={sending || ['idle', 'loading', 'restore_error'].includes(status.status)} />
-      <p className="conversation-footnote">此浏览器仅存会话 ID、草稿、阅读位置和待重试请求；历史按服务端匿名 Cookie 恢复，conversationId 不是身份凭据。</p>
+      <p className="conversation-footnote">历史由服务端匿名会话恢复；历史列表尚未迁移</p>
     </section>
   </div>
 }

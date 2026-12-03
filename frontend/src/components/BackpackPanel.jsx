@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import CardModeLabel from './CardModeLabel.jsx'
 import { FoxStatus } from '../state/machine.js'
+import PanelDialog from './PanelDialog.jsx'
 
 function Card({ data, on, onClick }) {
   return <button className={`card card-button ${on ? 'card--on' : ''}`} onClick={onClick}>
@@ -19,7 +20,7 @@ export default function BackpackPanel({ onClose, fox, cards, selected, onOpenExp
   const ready = [FoxStatus.RETURNED, FoxStatus.EXCHANGING, FoxStatus.SAVED].includes(fox)
   const citedCards = (analysis?.usedCardIds || []).map(id => cards.fox.find(card => card.id === id)).filter(Boolean)
 
-  return <div className="overlay" onClick={onClose}><section className="panel" onClick={e => e.stopPropagation()}><button className="close" onClick={onClose}>×</button><h2>背包与反馈</h2><p className="legacy-feature-tag">旧版探索能力 · 可选入口</p>{onOpenExplore&&<button className="btn btn--ghost" onClick={onOpenExplore}>打开目标探索</button>}
+  return <PanelDialog title="背包与反馈" onClose={onClose}><p className="legacy-feature-tag">旧版探索能力 · 可选入口</p>{onOpenExplore&&<button className="btn btn--ghost" onClick={onOpenExplore}>打开目标探索</button>}
     {!ready && <p>看山还在探索。你可以先到便签记录今晚的实践。</p>}
     <p><b>共同目标：</b>{goal?.question || '尝试改变熬夜习惯'}</p><p><b>实践方法：</b>今晚12点把手机放到床够不到的地方。</p>
     <div className="row"><button className="btn btn--ghost" onClick={() => onFeedback('放远手机后换平板继续刷')}>反馈 A：换平板继续刷</button><button className="btn btn--ghost" onClick={() => onFeedback('没刷手机，但作业做到凌晨一点')}>反馈 B：作业做到凌晨一点</button></div>
@@ -34,5 +35,5 @@ export default function BackpackPanel({ onClose, fox, cards, selected, onOpenExp
       <button className="btn" disabled={saving || !next.trim()} onClick={async () => { const ok = await onSave({ goal: goal?.question || '尝试改变熬夜习惯', tried: analysisFeedback || feedback, analysis: analysis.text, next: next.trim(), time: new Date().toISOString() }); setAccepted(ok === true) }}>{saving ? '保存中…' : '接受建议并保存'}</button>
       <button className="btn btn--ghost" disabled={saving} onClick={() => { setAccepted(false); onClose() }}>拒绝，补充反馈</button>{accepted && <p>已保存手账。</p>}
     </div>}
-  </section></div>
+  </PanelDialog>
 }

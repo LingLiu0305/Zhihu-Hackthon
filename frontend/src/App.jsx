@@ -6,9 +6,11 @@ import * as api from './services/api.js'
 import Scene from './components/Scene.jsx'
 import ChatPanel from './components/ChatPanel.jsx'
 import ConversationPanel from './components/ConversationPanelRemote.jsx'
+import ConversationInput from './components/ConversationInput.jsx'
 import NotePanel from './components/NotePanel.jsx'
 import BackpackPanel from './components/BackpackPanel.jsx'
 import JournalPanel from './components/JournalPanel.jsx'
+import WindowPanel from './components/WindowPanel.jsx'
 
 const ACTIVE_EXPLORE_KEY = 'kanshan-active-exploration-v1'
 function readActiveExplore() {
@@ -30,6 +32,7 @@ export default function App() {
   const generation = useRef(0)
   const restoreStarted = useRef(false)
   const analysisToken = useRef(0)
+  const sendHomeDraftAfterRestore = useRef(false)
   const [stage, setStage] = useState('idle')
   const [goalDraft, setGoalDraft] = useState(null)
   const [error, setError] = useState('')
@@ -207,12 +210,34 @@ export default function App() {
     if (state.panel === Panel.CHAT && conversation.state.conversationStatus.status === 'idle') conversation.openConversation()
   }, [state.panel, conversation.state.conversationStatus.status, conversation.openConversation])
 
+  useEffect(() => {
+    if (!sendHomeDraftAfterRestore.current || state.panel !== Panel.CHAT) return
+    const status = conversation.state.conversationStatus.status
+    if (status === 'ready') {
+      sendHomeDraftAfterRestore.current = false
+      conversation.send()
+    } else if (status === 'restore_error') {
+      sendHomeDraftAfterRestore.current = false
+    }
+  }, [state.panel, conversation.state.conversationStatus.status, conversation.send])
+
   const open = panel => dispatch({ type: Action.OPEN_PANEL, panel })
   const close = () => dispatch({ type: Action.CLOSE_PANEL })
+  const sendHomeDraft = () => {
+    const status = conversation.state.conversationStatus.status
+    if (status === 'ready') {
+      dispatch({ type: Action.OPEN_PANEL, panel: Panel.CHAT })
+      conversation.send()
+      return
+    }
+    if (status === 'idle') sendHomeDraftAfterRestore.current = true
+    dispatch({ type: Action.OPEN_PANEL, panel: Panel.CHAT })
+  }
   const toggleCard = (side, id) => { invalidateAnalysis(); dispatch({ type: Action.TOGGLE_CARD, side, id }) }
 
-  return <div className="stage"><div className="status-bar">文字聊天使用服务端接口 · 旧版探索：{api.USE_MOCK ? '模拟模式' : '已连接后端（服务可能返回演示数据）'}{state.loading ? ' · 处理中' : ''}</div><Scene fox={state.fox} onOpen={open}/><p className="home-legacy-note">文字聊天可直接使用；目标探索、知识卡和手账保留为独立旧版入口</p><ConversationPanel open={state.panel === Panel.CHAT} onClose={close} {...conversation}/>
+  return <div className="stage"><Scene fox={state.fox} onOpen={open}/>{state.panel === Panel.NONE && <div className="home-composer"><ConversationInput inputId="home-conversation-draft" value={conversation.state.conversation.draft} onChange={conversation.setDraft} onSend={sendHomeDraft} sending={['sending', 'confirming'].includes(conversation.state.conversationStatus.status)}/></div>}<ConversationPanel open={state.panel === Panel.CHAT} onClose={close} {...conversation}/>
     {state.panel === Panel.EXPLORE && <ChatPanel onClose={close} onConfirm={startGoal} loading={stage === 'goal-loading'} exploring={stage === 'exploring'} goalDraft={goalDraft} onExplore={explore} error={error}/>}
+    {state.panel === Panel.WINDOW && <WindowPanel onClose={close}/>}
     {state.panel === Panel.NOTE && <NotePanel cardMode={state.cardMode} onClose={close} note={state.note} fox={state.fox} cards={state.cards} error={error} onRetry={retry} mock={api.USE_MOCK} feedback={feedback} onFeedback={updateFeedback} goal={state.goal} onGoBackpack={() => open(Panel.BACKPACK)}/>}
     {state.panel === Panel.BACKPACK && <BackpackPanel cardMode={state.cardMode} onClose={close} fox={state.fox} cards={state.cards} selected={state.selected} onOpenExplore={() => open(Panel.EXPLORE)} analysis={stage === 'analyzed' ? state.analysis : null} analysisRevision={analysisRevision} analysisFeedback={analysisFeedback} loading={stage === 'analyzing'} saving={saving} feedback={feedback} onFeedback={updateFeedback} onToggle={toggleCard} onSubmit={analyze} onSave={save} error={error} goal={state.goal}/>}
     {state.panel === Panel.JOURNAL && <JournalPanel onClose={close} journal={state.journal} onReset={() => { cancel(); invalidateAnalysis(); try { localStorage.removeItem(ACTIVE_EXPLORE_KEY) } catch {} dispatch({ type: Action.RESET }); setStage('idle'); setGoalDraft(null); setFeedback('') }} mock={api.USE_MOCK}/>}

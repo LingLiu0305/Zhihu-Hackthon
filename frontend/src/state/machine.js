@@ -1,5 +1,5 @@
 export const FoxStatus = { IDLE: 'idle', DEPARTING: 'departing', EXPLORING: 'exploring', RETURNED: 'returned', EXCHANGING: 'exchanging', SAVED: 'saved', ERROR: 'error' }
-export const Panel = { NONE: null, CHAT: 'chat', NOTE: 'note', BACKPACK: 'backpack', JOURNAL: 'journal', EXPLORE: 'explore' }
+export const Panel = { NONE: null, CHAT: 'chat', NOTE: 'note', BACKPACK: 'backpack', JOURNAL: 'journal', WINDOW: 'window', EXPLORE: 'explore' }
 export const Action = { OPEN_PANEL: 'OPEN_PANEL', CLOSE_PANEL: 'CLOSE_PANEL', SET_GOAL: 'SET_GOAL', DEPART: 'DEPART', UPDATE_NOTE: 'UPDATE_NOTE', RETURN: 'RETURN', TOGGLE_CARD: 'TOGGLE_CARD', SET_ANALYSIS: 'SET_ANALYSIS', SAVE_JOURNAL: 'SAVE_JOURNAL', SET_LOADING: 'SET_LOADING', SET_ERROR: 'SET_ERROR', RESET: 'RESET' }
 export const initialState = { fox: FoxStatus.IDLE, panel: null, goal: null, exploreId: null, note: null, cardMode: null, cards: { user: [], fox: [] }, selected: { user: [], fox: [] }, analysis: null, journal: [], error: null, loading: false }
 

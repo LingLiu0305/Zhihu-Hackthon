@@ -56,7 +56,7 @@ test('lost receipt recovery posts the exact original request and deduplicates by
   const requests = []
   globalThis.fetch = async (_url, options) => {
     requests.push(JSON.parse(options.body))
-    return { ok: true, status: 200, json: async () => ({ ok: true, data: { conversationId: 'conv_a', userMessage: serverUser('server-user', 'same text'), assistantMessage: serverAssistant('server-assistant') } }) }
+    return new Response(JSON.stringify({ ok: true, data: { conversationId: 'conv_a', userMessage: serverUser('server-user', 'same text'), assistantMessage: serverAssistant('server-assistant') } }), { status: 200, headers: { 'content-type': 'application/json' } })
   }
   try {
     const pending = { requestId: 'original-rid', content: 'same text', conversationId: 'conv_a', optimisticId: 'local-original', draftSnapshot: 'same text', draftRevision: 2 }
@@ -79,7 +79,7 @@ test('first-turn confirmation omits conversationId and can repeat the same idemp
   const requests = []
   globalThis.fetch = async (_url, options) => {
     requests.push(JSON.parse(options.body))
-    return { ok: true, status: 200, json: async () => ({ ok: true, data: { conversationId: 'conv_a', userMessage: serverUser('u1', 'first'), assistantMessage: serverAssistant('a1') } }) }
+    return new Response(JSON.stringify({ ok: true, data: { conversationId: 'conv_a', userMessage: serverUser('u1', 'first'), assistantMessage: serverAssistant('a1') } }), { status: 200, headers: { 'content-type': 'application/json' } })
   }
   try {
     const original = { requestId: 'first-rid', content: 'first', conversationId: undefined }

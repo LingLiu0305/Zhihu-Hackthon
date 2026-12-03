@@ -27,14 +27,23 @@ async function request(path, options = {}) {
     })
     let envelope
     try {
-      envelope = await response.json()
+      const responseText = await response.text()
+      if (!responseText.trim()) throw new SyntaxError('empty response body')
+      envelope = JSON.parse(responseText)
     } catch (error) {
       if (timedOut) throw new ConversationApiError('聊天服务请求超时，请重试。')
-      throw new ConversationApiError(`聊天服务返回了无法解析的数据（HTTP ${response.status}）：${error.message}`, { status: response.status })
+      if (import.meta.env?.DEV) {
+        console.warn('[conversation-api] Non-JSON response', {
+          path, status: response.status,
+          contentType: response.headers.get('content-type') || 'missing',
+          detail: error.message,
+        })
+      }
+      throw new ConversationApiError('聊天服务暂时无法读取数据，请确认服务运行后重试。', { code: 'INVALID_RESPONSE', status: response.status })
     }
     if (!response.ok || envelope?.ok !== true) {
       throw new ConversationApiError(
-        envelope?.error?.message || `聊天请求失败（HTTP ${response.status}）`,
+        envelope?.error?.message || ('聊天请求失败（HTTP ' + response.status + '）'),
         { code: envelope?.error?.code || null, status: response.status },
       )
     }
@@ -45,7 +54,8 @@ async function request(path, options = {}) {
   } catch (error) {
     if (externalSignal?.aborted || error instanceof ConversationApiError) throw error
     if (timedOut) throw new ConversationApiError('聊天服务请求超时，请重试。')
-    throw new ConversationApiError(`无法连接聊天服务：${error.message}`)
+    if (import.meta.env?.DEV) console.warn('[conversation-api] Request failed', { path, detail: error.message })
+    throw new ConversationApiError('无法连接聊天服务，请确认服务已启动后重试。', { code: 'NETWORK_ERROR' })
   } finally {
     clearTimeout(timeout)
     externalSignal?.removeEventListener('abort', abortFromCaller)
@@ -62,7 +72,7 @@ export async function getConversation(conversationId, { signal } = {}) {
     typeof message.createdAt === 'string'
   )
   if (!(data.conversationId === null || typeof data.conversationId === 'string') || !validMessages) {
-    throw new ConversationApiError('聊天服务的会话恢复数据格式不符合契约')
+    throw new ConversationApiError('聊天服务的会话恢复数据格式不符合约定')
   }
   return data
 }
@@ -76,7 +86,7 @@ export async function postConversation({ requestId, content, conversationId, sig
     signal,
   })
   if (typeof data.conversationId !== 'string' || data.userMessage?.role !== 'user' || data.assistantMessage?.role !== 'assistant') {
-    throw new ConversationApiError('聊天服务的发送响应格式不符合契约')
+    throw new ConversationApiError('聊天服务的发送响应格式不符合约定')
   }
   return data
 }
