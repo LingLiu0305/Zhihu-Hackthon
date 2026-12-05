@@ -54,6 +54,44 @@ CREATE INDEX IF NOT EXISTS conversation_turns_history_idx
 PRAGMA user_version = 3;
 `
 
+const schemaV4 = `
+CREATE TABLE IF NOT EXISTS practices (
+  session_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  deleted INTEGER NOT NULL DEFAULT 0,
+  document_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY(session_id, id)
+);
+PRAGMA user_version = 4;
+`
+
+const allowedPracticeTransitions = {
+  ready: ['ready', 'active'],
+  active: ['active', 'paused', 'ended'],
+  paused: ['paused', 'active', 'ended'],
+  ended: ['ended'],
+}
+
+function includesHistory(previous, next) {
+  return next.length >= previous.length &&
+    previous.every((item, index) => JSON.stringify(item) === JSON.stringify(next[index]))
+}
+
+function allowsPracticeChange(previous, next) {
+  if (!previous) return next.status === 'ready'
+  if (previous.status === 'ended' || !allowedPracticeTransitions[previous.status].includes(next.status)) return false
+  if (!includesHistory(previous.records, next.records) || !includesHistory(previous.versions, next.versions)) return false
+  if (previous.status === 'ready') return true
+  const originalAction = next.versions[previous.versions.length]?.from ?? next.action
+  return next.startedAt === previous.startedAt && originalAction === previous.action
+}
+
+function decodePractice(row) {
+  return { ...JSON.parse(row.document_json), revision: row.revision }
+}
+
 function decodeConversationTurn(row) {
   if (!row) return null
   return {
@@ -111,6 +149,7 @@ export function createStore(databasePath = defaultDatabasePath()) {
     if (version < 1) db.exec(`${schemaV1} PRAGMA user_version = 1;`)
     if (version < 2) db.exec(schemaV2)
     if (version < 3) db.exec(schemaV3)
+    if (version < 4) db.exec(schemaV4)
     db.exec('COMMIT')
   } catch (error) {
     try { db.exec('ROLLBACK') } catch {}
@@ -125,9 +164,68 @@ export function createStore(databasePath = defaultDatabasePath()) {
   const findRecentTurns = db.prepare(`SELECT * FROM conversation_turns
     WHERE session_id = ? AND conversation_id = ? ORDER BY position DESC LIMIT ?`)
 
+  const findPractice = db.prepare('SELECT * FROM practices WHERE session_id = ? AND id = ?')
+  const listPractices = db.prepare('SELECT * FROM practices WHERE session_id = ? AND deleted = 0 ORDER BY created_at DESC, rowid DESC')
+  const insertPractice = db.prepare('INSERT INTO practices (session_id, id, revision, document_json, created_at) VALUES (?, ?, 1, ?, ?)')
+  const updatePractice = db.prepare('UPDATE practices SET revision = ?, deleted = ?, document_json = ? WHERE session_id = ? AND id = ?')
+
+  function changePractice(sessionId, id, expected, change) {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const row = findPractice.get(sessionId, id)
+      const result = change(row, (deleted, json) => {
+        if (!row) insertPractice.run(sessionId, id, json, Date.now())
+        else updatePractice.run(expected + 1, deleted, json, sessionId, id)
+      })
+      db.exec('COMMIT')
+      return result
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
   return {
     path,
     close() { db.close() },
+    listPractices(sessionId) {
+      return listPractices.all(sessionId).map(decodePractice)
+    },
+    savePractice(sessionId, practice, expected) {
+      const json = JSON.stringify(practice)
+      return changePractice(sessionId, practice.id, expected, (row, write) => {
+        if (row && !row.deleted && row.revision === expected + 1 && row.document_json === json) {
+          return decodePractice(row)
+        }
+        if (!row && expected !== 0) {
+          throw attachCode(new Error('未找到这次实践。'), 'PRACTICE_NOT_FOUND')
+        }
+        if (row && row.revision !== expected) {
+          throw attachCode(new Error('实践已更新，请重新加载后再提交。'), 'REQUEST_CONFLICT')
+        }
+        const previous = row && JSON.parse(row.document_json)
+        if (row && !row.deleted && row.document_json === json) return decodePractice(row)
+        if ((row?.deleted && row.document_json !== json) || !allowsPracticeChange(previous, practice)) {
+          throw attachCode(new Error('当前实践状态无法进行这项操作。'), 'PRACTICE_STATE_CONFLICT')
+        }
+        write(0, json)
+        return { ...practice, revision: expected + 1 }
+      })
+    },
+    deletePractice(sessionId, id, expected) {
+      return changePractice(sessionId, id, expected, (row, write) => {
+        if (!row) throw attachCode(new Error('未找到这次实践。'), 'PRACTICE_NOT_FOUND')
+        if (row.deleted && row.revision === expected + 1) return row.revision
+        if (row.revision !== expected || row.deleted) {
+          throw attachCode(new Error('实践已更新，请重新加载后再提交。'), 'REQUEST_CONFLICT')
+        }
+        if (JSON.parse(row.document_json).status !== 'ready') {
+          throw attachCode(new Error('只能删除未开始的实践。'), 'PRACTICE_STATE_CONFLICT')
+        }
+        write(1, row.document_json)
+        return expected + 1
+      })
+    },
     createExploration({ id = `exp_${randomUUID()}`, sessionId, requestId, goal, originalAnswerUrl = null, now = Date.now() }) {
       db.exec('BEGIN IMMEDIATE')
       try {

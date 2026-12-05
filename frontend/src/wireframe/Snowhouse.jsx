@@ -5,6 +5,7 @@ import { PlanFields, PracticeDetail, PracticeList, ReviewPage, SharePage, shareL
 import useConversation, { useStoredState } from './useConversation.js'
 import { useConversation as useMainConversation } from '../state/useConversation.js'
 import { adoptAdjustment, appendRecord, careIntervalMs, createPractice, emptyNotebook, finishPractice, prepareJournal, shouldShowCare } from './practice.js'
+import usePractices from './usePractices.js'
 import { newId } from './id.js'
 import SnowhouseScene from './SnowhouseScene.jsx'
 import './snowhouse.css'
@@ -18,9 +19,13 @@ const titles = {
 }
 const bagTabs = ['我的背包', '看山的背包']
 const homePage = { name: 'home', key: 'home' }
+const localPracticeFields = ['planDraft', 'recordDraft', 'followDraft', 'followRecordId', 'adjustDraft', 'adjustReasonDraft', 'journalStatus', 'sharing']
 
 export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrievalError, retryRetrieval }) {
-  const [notebook, save, storageError] = useStoredState('snowhouse-1205-practice-demo', emptyNotebook)
+  const remotePractices = usePractices()
+  const [localNotebook, save, storageError] = useStoredState('snowhouse-1205-practice-demo', emptyNotebook)
+  const practiceLocked = remotePractices.saving || Boolean(remotePractices.retry)
+  const notebook = USE_MOCK ? localNotebook : { ...localNotebook, practices: remotePractices.items }
   const [savedExperiences, saveExperiences] = useStoredState('snowhouse-1205-experiences-' + (USE_MOCK ? 'demo' : 'live'), [])
   const [pages, setPages] = useState([homePage])
   const [sheet, setSheet] = useState(null)
@@ -46,6 +51,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
   const page = pages.at(-1)
   const { name, id, source } = page
   const item = notebook.practices.find(practice => practice.id === id)
+  const plan = item ? { ...item, ...item.planDraft } : notebook.drafts.import
   const scopedChat = name === 'chat' && Boolean(item || source)
   const demoChat = scopedChat && USE_MOCK
   const remoteConversation = useMainConversation()
@@ -171,24 +177,45 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     }
   }
   function leave() {
+    if (practiceLocked) return
     if (name === 'record' && item?.recordDraft.trim()) {
       setSheet({
         title: '离开这条未保存的记录？', text: '可以保留草稿，稍后继续。',
         label: '保留草稿并返回', action: back,
-        extra: <Button onClick={() => { edit({ recordDraft: '' }); back() }}>丢弃草稿</Button>,
+        extra: <Button onClick={() => { editLocal({ recordDraft: '' }); back() }}>丢弃草稿</Button>,
       })
     } else if (name === 'done') returnToPractice(id)
     else back()
   }
-  function edit(patch) {
-    const draftEdit = typeof patch !== 'function' && Object.keys(patch).every(key =>
-      ['title', 'action', 'period', 'frequency', 'recordDraft', 'followDraft', 'followRecordId', 'adjustDraft', 'adjustReasonDraft', 'reviewDraft', 'privateDraft', 'publicTitleDraft', 'publicBodyDraft', 'sharing'].includes(key)) &&
-      !Object.hasOwn(patch, 'sharing')
-    return save(previous => ({
-      ...previous,
-      practices: previous.practices.map(practice => practice.id === id
-        ? (typeof patch === 'function' ? patch(practice) : { ...practice, ...patch }) : practice),
-    }), draftEdit)
+  function changePractice(practiceId, change) {
+    return save(previous => ({ ...previous, practices: previous.practices.map(practice =>
+      practice.id === practiceId ? change(practice) : practice) }))
+  }
+  function editLocal(patch) {
+    return USE_MOCK
+      ? changePractice(id, practice => ({ ...practice, ...patch }))
+      : remotePractices.editLocal(id, patch)
+  }
+  function persist(practice, change, onSuccess) {
+    if (USE_MOCK) {
+      if (changePractice(practice.id, change)) onSuccess?.()
+      else setToast('保存未成功，输入仍保留。')
+      return
+    }
+    const next = change(practice)
+    remotePractices.save(next, () => {
+      const localChanges = Object.fromEntries(localPracticeFields
+        .filter(field => next[field] !== practice[field])
+        .map(field => [field, next[field]]))
+      if (Object.keys(localChanges).length) remotePractices.editLocal(practice.id, localChanges)
+      onSuccess?.()
+    })
+  }
+  function edit(patch, onSuccess) {
+    persist(item, typeof patch === 'function' ? patch : practice => ({ ...practice, ...patch }), onSuccess)
+  }
+  function editPlan(patch) {
+    return USE_MOCK ? editLocal(patch) : editLocal({ planDraft: { ...item.planDraft, ...patch } })
   }
   function editDraft(patch) {
     return save(previous => ({ ...previous, drafts: { ...previous.drafts, import: { ...draft, ...patch } } }), true)
@@ -210,14 +237,29 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
   }
   function acceptDraft() {
     if (!draft.title.trim() || !draft.action.trim()) return
-    const existing = notebook.practices.find(practice => practice.draftId === draft.id)
-    const practiceId = existing?.id || draft.practiceId || newId()
+    const confirmedDraft = { ...draft, id: draft.id || newId(), practiceId: draft.practiceId || newId() }
+    if ((!draft.id || !draft.practiceId) && !editDraft(confirmedDraft)) return
+    const existing = notebook.practices.find(practice => practice.draftId === confirmedDraft.id)
+    const practiceId = existing?.id || confirmedDraft.practiceId
+    if (!USE_MOCK) {
+      const finish = () => {
+        save(previous => {
+          const drafts = { ...previous.drafts }
+          if (drafts.import?.id === confirmedDraft.id) delete drafts.import
+          return { ...previous, drafts }
+        })
+        go('practice', { id: practiceId }, true)
+      }
+      if (existing) finish()
+      else remotePractices.save(createPractice(confirmedDraft, practiceId), finish)
+      return
+    }
     const persisted = save(previous => {
       const drafts = { ...previous.drafts }
       delete drafts.import
-      const practices = previous.practices.some(practice => practice.draftId === draft.id)
+      const practices = previous.practices.some(practice => practice.draftId === confirmedDraft.id)
         ? previous.practices
-        : [createPractice(draft, practiceId), ...previous.practices]
+        : [createPractice(confirmedDraft, practiceId), ...previous.practices]
       return { ...previous, drafts, practices }
     })
     if (!persisted) { setToast('保存未成功，草案仍保留；请重试。'); return }
@@ -359,14 +401,13 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
             </select>
           </label>
           <Button primary disabled={!feedbackCandidate.trim() || !feedbackPracticeId} onClick={() => {
-            if (!feedbackPracticeId || !feedbackCandidate.trim()) return
+            const practice = notebook.practices.find(practice => practice.id === feedbackPracticeId)
+            if (!practice || !['active', 'paused'].includes(practice.status) || !feedbackCandidate.trim()) return
             const record = { id: newId(), text: feedbackCandidate.trim(), time: new Date().toISOString(),
-              sourceMessageId: lastUser?.messageId, version: (notebook.practices.find(practice => practice.id === feedbackPracticeId)?.versions.length || 0) + 1 }
-            const persisted = save(previous => ({ ...previous, practices: previous.practices.map(practice => practice.id === feedbackPracticeId
-              ? appendRecord(practice, record)
-              : practice) }))
-            if (!persisted) { setToast('反馈未保存，内容仍在编辑框中。'); return }
-            setFeedbackCandidate(''); setFeedbackPracticeId(''); setToast('反馈已保存到所选实践。')
+              sourceMessageId: lastUser?.messageId, version: practice.versions.length + 1 }
+            persist(practice, previous => appendRecord(previous, record), () => {
+              setFeedbackCandidate(''); setFeedbackPracticeId(''); setToast('反馈已保存到所选实践。')
+            })
           }}>确认并保存反馈</Button><Button onClick={() => { setFeedbackCandidate(''); setFeedbackPracticeId('') }}>取消</Button>
         </Card>}
         {draft && <Card><Button onClick={() => go('plan')}>继续编辑实践草案</Button></Card>}
@@ -384,7 +425,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
       contents = <><Card><h2>{source.title}</h2><p>{source.summary || '当前无法读取回答全文；原文链接仍保留。'}</p><SourceLink source={source}/></Card>
         {!source.demo && sourceKey && <><Field label="自行补充的原文片段 · 用户提供、未核验" multiline value={sourceNotes[sourceKey] || ''}
           onChange={event => saveSourceNotes(previous => ({ ...previous, [sourceKey]: event.target.value }))}/>
-          <small>片段只保存在本浏览器，不能视作已经读取或核验的知乎全文。</small></>}
+          <small>片段由你提供，尚未经核验。确认方案后，片段会随方案保存。</small></>}
         {source.demo ? <><Card>找到可以尝试的方法：在自然段落结束时休息，而不是固定计时。</Card><Card>实践草案已准备好。确认后才保存，由你决定何时开始。</Card></> : <p className="wf-muted">当前入口无法提取这条回答中的实践方法。你可以依据自己读到的内容手动填写草案。</p>}</>
       actions = source.demo
         ? footer(<><Button primary onClick={() => prepare(source)}>查看并编辑草案</Button><Button onClick={() => chat({ source })}>先和看山聊聊</Button></>)
@@ -393,10 +434,10 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     case 'plan':
       if (!(id ? item : draft)) break
       contents = <><p>{id ? '编辑这份未开始的实践' : '知乎内容演示草案'}<br/>{(id ? item : draft).source?.summary || '来源片段尚未核验'}</p>
-        <SourceLink source={(id ? item : draft).source || {}}/><PlanFields draft={id ? item : draft} edit={id ? edit : editDraft}/>
+        <SourceLink source={(id ? item : draft).source || {}}/><PlanFields draft={plan} edit={id ? editPlan : editDraft}/>
         <Button onClick={() => chat({ id: id || undefined, source: (id ? item : draft).source })}>带着这份草案和看山聊聊</Button></>
       actions = footer(id
-        ? <><Button primary disabled={!item.title.trim() || !item.action.trim()} onClick={() => { if (edit(practice => practice)) returnToPractice(id) }}>保存修改并返回实践</Button><Button onClick={back}>先返回，保留编辑草稿</Button></>
+        ? <><Button primary disabled={!plan.title.trim() || !plan.action.trim()} onClick={() => edit({ ...item.planDraft, planDraft: undefined }, () => returnToPractice(id))}>保存修改并返回实践</Button><Button onClick={back}>先返回，保留编辑草稿</Button></>
         : <><Button primary disabled={!draft.title.trim() || !draft.action.trim()} onClick={acceptDraft}>确认并保存为未开始</Button>
           <Button onClick={() => pages.at(-2)?.name === 'chat' ? back() : go('chat', { source: draft.source }, true)}>稍后再看，保留在原会话</Button></>)
       break
@@ -405,8 +446,8 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
         <Tabs label="双背包" choices={bagTabs} value={bag} onChange={value => { remember(); setBag(value) }}/>
         {bag === bagTabs[0] ? <>
           <Tabs label="我的背包" choices={['我的问题', '我的实践']} value={myTab} onChange={value => { remember(); setMyTab(value) }}/>
-          {myTab === '我的实践' ? <><small>此浏览器中的本地演示实践；不会自动上传后端。</small>
-            <PracticeList items={notebook.practices} filter={filter} setFilter={value => { remember(); setFilter(value) }} open={id => go('practice', { id })}/></> : <>
+          {myTab === '我的实践' ? <>{USE_MOCK && <small>此浏览器中的本地演示实践。</small>}
+            {(USE_MOCK || remotePractices.ready) && <PracticeList items={notebook.practices} filter={filter} setFilter={value => { remember(); setFilter(value) }} open={id => go('practice', { id })}/>}</> : <>
             {!questions.length && <p className="wf-muted">还没有确认的问题。</p>}
             {questions.map(question => <Card key={question.id}><h2>{question.text}</h2><small className="wf-tag">已确认</small>
               <Button onClick={() => { thread.write(question.text); chat() }}>继续讨论</Button>
@@ -451,15 +492,25 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     }
     case 'practice':
       if (item) {
-        contents = <PracticeDetail item={item} go={go} edit={edit} openChat={chat} confirm={setSheet} onEdit={() => go('plan', { id })} remove={() => {
-          const deleted = item
+        contents = <PracticeDetail item={item} go={go} edit={edit} openChat={chat} confirm={setSheet} live={!USE_MOCK} onEdit={() => go('plan', { id })} remove={() => {
+          const undo = revision => {
+            back()
+            setSheet({ title: '实践已删除', text: '如需恢复这份未开始的实践，请点击撤销。', label: '撤销删除', action: () => {
+              if (!USE_MOCK) {
+                remotePractices.save({ ...item, revision }, () => setToast('实践已恢复。'))
+                return
+              }
+              const restored = save(previous => ({ ...previous, practices: previous.practices.some(practice => practice.id === item.id) ? previous.practices : [item, ...previous.practices] }))
+              setToast(restored ? '实践已恢复。' : '恢复未保存，请重试。')
+            } })
+          }
+          if (!USE_MOCK) {
+            remotePractices.remove(item, data => undo(data.revision))
+            return
+          }
           const persisted = save(previous => ({ ...previous, practices: previous.practices.filter(practice => practice.id !== id) }))
-          if (!persisted) { setToast('删除未保存，请重试。'); return }
-          back()
-          setSheet({ title: '实践已删除', text: '如需恢复这份未开始的实践，请点击撤销。', label: '撤销删除', action: () => {
-            const restored = save(previous => ({ ...previous, practices: previous.practices.some(practice => practice.id === deleted.id) ? previous.practices : [deleted, ...previous.practices] }))
-            setToast(restored ? '实践已恢复。' : '恢复未保存，请重试。')
-          } })
+          if (persisted) undo()
+          else setToast('删除未保存，请重试。')
         }} footer={children => <div className="wf-inline-footer">{footer(children)}</div>}/>
       }
       break
@@ -467,12 +518,11 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
       if (!item) break
       contents = <><p>关联实践：{item.title}<br/>本次记录、方案与讨论始终保留在同一次实践中。</p>
         {recordSaved && <p role="status">记录已保存</p>}
-        <Field label="记下一点真实情况" multiline value={item.recordDraft} onChange={event => { setRecordSaved(false); edit({ recordDraft: event.target.value }) }}/>
+        <Field label="记下一点真实情况" multiline value={item.recordDraft} onChange={event => { setRecordSaved(false); editLocal({ recordDraft: event.target.value }) }}/>
         <small>写一项观察、感受或困难就好。</small><p><Button onClick={() => chat({ id })}>也可以和看山说说</Button></p></>
       actions = recordSaved ? footer(<Button primary onClick={back}>返回这次实践</Button>) : footer(<><Button primary disabled={!item.recordDraft.trim()} onClick={() => {
         const record = { id: newId(), text: item.recordDraft.trim(), time: new Date().toISOString(), version: item.versions.length + 1 }
-        const persisted = edit(previous => previous.recordDraft.trim() ? { ...appendRecord(previous, record), recordDraft: '', careDeferredUntil: 0 } : previous)
-        if (persisted) setRecordSaved(true)
+        edit(previous => ({ ...appendRecord(previous, record), recordDraft: '', careDeferredUntil: 0 }), () => setRecordSaved(true))
       }}>保存这条记录</Button><Button onClick={leave}>返回，先保留草稿</Button></>)
       break
     case 'follow':
@@ -482,38 +532,37 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
           <Button onClick={() => returnToPractice(id)}>继续原方案</Button>
           <Button onClick={() => body.current?.querySelector('textarea')?.focus()}>一起找调整办法</Button>
           {item.status === 'active' && <Button onClick={() => setSheet({ title: '搁置这次实践？', text: '会保留这次实践与已有记录。', action: () => {
-            edit({ status: 'paused' }); returnToPractice(id)
+            edit({ status: 'paused' }, () => returnToPractice(id))
           } })}>先搁置</Button>}
           <Button onClick={() => go('review', { id })}>结束并复盘</Button>
-          <Button onClick={() => { if (edit({ careDeferredUntil: Date.now() + (careIntervalMs(item.frequency) || 86400000) })) back() }}>晚些再关心我</Button>
+          <Button onClick={() => { edit({ careDeferredUntil: Date.now() + (careIntervalMs(item.frequency) || 86400000) }, back) }}>晚些再关心我</Button>
         </div>
         <Card><small>带回的经验 · 演示</small><p>读累时先缩小范围，以读完两段为一次尝试。</p></Card>
-        <Field label="这次的实际反馈" multiline value={item.followDraft ?? ''} onChange={event => edit({ followDraft: event.target.value, followRecordId: null })}/></>
+        <Field label="这次的实际反馈" multiline value={item.followDraft ?? ''} onChange={event => editLocal({ followDraft: event.target.value, followRecordId: null })}/></>
       actions = footer(<><Button primary disabled={!(item.followDraft ?? '').trim() || Boolean(item.followRecordId)} onClick={() => {
         const record = { id: newId(), text: (item.followDraft ?? '').trim(), time: new Date().toISOString(), version: item.versions.length + 1 }
-        const persisted = edit(previous => previous.followRecordId ? previous : { ...appendRecord(previous, record), followRecordId: record.id, followDraft: record.text, careDeferredUntil: 0 })
-        setToast(persisted ? '反馈已保存到这次实践。' : '保存反馈失败，原文仍保留。')
+        edit(previous => ({ ...appendRecord(previous, record), followRecordId: record.id, followDraft: record.text, careDeferredUntil: 0 }),
+          () => setToast('反馈已保存到这次实践。'))
       }}>{item.followRecordId ? '反馈已保存' : '确认并保存这次反馈'}</Button>
         <Button disabled={!item.followRecordId} onClick={() => {
-          if (edit({ adjustDraft: item.adjustDraft ?? item.action, adjustReasonDraft: item.followDraft || item.records.at(-1)?.text || '' })) go('adjust', { id })
+          if (editLocal({ adjustDraft: item.adjustDraft ?? item.action, adjustReasonDraft: item.followDraft || item.records.at(-1)?.text || '' })) go('adjust', { id })
         }}>查看并编辑改案</Button></>)
       break
     case 'adjust':
       if (!item) break
       contents = <><p>关联实践：{item.title}</p><small>原方案 · 第{item.versions.length + 1}版</small><p>{item.action}</p>
-        <h3>拟采用 · 第{item.versions.length + 2}版</h3><Field label="新做法" multiline value={adjustment} onChange={event => edit({ adjustDraft: event.target.value })}/>
-        <h3>为什么调整</h3><Field label="调整原因" multiline value={item.adjustReasonDraft ?? ''} onChange={event => edit({ adjustReasonDraft: event.target.value })}/><small>由你确认的本地方案，不是模型生成。</small></>
+        <h3>拟采用 · 第{item.versions.length + 2}版</h3><Field label="新做法" multiline value={adjustment} onChange={event => editLocal({ adjustDraft: event.target.value })}/>
+        <h3>为什么调整</h3><Field label="调整原因" multiline value={item.adjustReasonDraft ?? ''} onChange={event => editLocal({ adjustReasonDraft: event.target.value })}/><small>由你确认的本地方案，不是模型生成。</small></>
       actions = footer(<><Button primary disabled={!adjustment.trim() || adjustment.trim() === item.action || !(item.adjustReasonDraft ?? '').trim()} onClick={() => {
         const reason = (item.adjustReasonDraft ?? '').trim()
-        const persisted = edit(previous => adoptAdjustment(previous, adjustment, reason))
-        if (persisted) { returnToPractice(id); setToast('已采用调整方案；搁置状态保持不变。') }
+        edit(previous => adoptAdjustment(previous, adjustment, reason), () => {
+          returnToPractice(id); setToast('已采用调整方案；搁置状态保持不变。')
+        })
       }}>确认采用第{item.versions.length + 2}版</Button><Button onClick={back}>取消，保留原方案</Button></>)
       break
     case 'review':
-      if (item) contents = <ReviewPage item={item} edit={edit} close={back} footer={children => <div className="wf-inline-footer">{footer(children)}</div>} submit={review => {
-        const persisted = edit(previous => finishPractice(previous, review))
-        if (persisted) go('done', { id }, true)
-        else setToast('复盘未保存，填写内容仍保留；请重试。')
+      if (item) contents = <ReviewPage item={item} edit={editLocal} close={back} footer={children => <div className="wf-inline-footer">{footer(children)}</div>} submit={review => {
+        edit(previous => finishPractice(previous, review), () => go('done', { id }, true))
       }}/>
       break
     case 'done':
@@ -521,7 +570,8 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
         <Button onClick={() => returnToPractice(id)}>查看已结束实践</Button></Card>
       actions = footer(<Button primary onClick={() => {
         if (item?.journalStatus === 'ready' || !item?.journalStatus) { go('entry', { id }); return }
-        const persisted = edit(previous => prepareJournal(previous))
+        const { journalStatus, journalCreatedAt } = prepareJournal(item)
+        const persisted = editLocal({ journalStatus, journalCreatedAt })
         if (persisted) go('entry', { id })
         else setToast('手帐初稿未保存；实践仍已结束。请重试。')
       }}>{item?.journalStatus === 'ready' || !item?.journalStatus ? '阅读我的手帐' : '生成本地手帐初稿'}</Button>)
@@ -538,12 +588,12 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
       contents = <><h2>{item.title}</h2><small>{shareLabels[item.sharing] || '仅自己可见'} · 本地演示手帐</small><Card><small>本地拼装的实践回顾 · 非模型整理</small><p>{item.review.summary}</p><p>是否尝试：{item.review.attempted}；适用感受：{item.review.result}；下一步：{item.review.next}</p></Card>
         <Button onClick={() => go('practice', { id })}>查看完整实践与真实记录</Button>
         {item.sharing === 'published' && <small>这是你的自行标记，尚未获得知乎系统核验。</small>}
-        <Field label="我的个人感想 · 默认私人" multiline value={item.privateDraft} onChange={event => edit({ privateDraft: event.target.value })}/>
-        <Button onClick={() => { const persisted = edit({ privateNote: item.privateDraft }); setToast(persisted ? '私人手帐已保存' : '保存失败，输入仍保留。') }}>保存私人手帐</Button></>
+        <Field label="我的个人感想 · 默认私人" multiline value={item.privateDraft} onChange={event => editLocal({ privateDraft: event.target.value })}/>
+        <Button onClick={() => { const persisted = editLocal({ privateNote: item.privateDraft }); setToast(persisted ? '私人手帐已保存' : '保存失败，输入仍保留。') }}>保存私人手帐</Button></>
       actions = footer(<Button primary onClick={() => go('share', { id })}>预览公开经验帖</Button>)
       break
     case 'share':
-      if (item?.review) contents = <SharePage item={item} edit={edit} close={back} footer={children => <div className="wf-inline-footer">{footer(children)}</div>}/>
+      if (item?.review) contents = <SharePage item={item} edit={editLocal} close={back} footer={children => <div className="wf-inline-footer">{footer(children)}</div>}/>
       break
   }
   const demoMenu = () => setSheet({ title: '演示入口', extra: <>
@@ -555,6 +605,11 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     <small>当前对话接口暂未提供重新生成。</small>
     <Button onClick={() => setSheet(null)}>关闭菜单，继续聊天</Button>
   </> })
+  const practiceError = remotePractices.error && <div role="alert">
+    <p>{remotePractices.error}</p>
+    {remotePractices.retry && <Button onClick={remotePractices.retry}>重试上次保存</Button>}
+    <Button disabled={remotePractices.loading} onClick={remotePractices.reload}>重新加载实践</Button>
+  </div>
   return <main ref={pageRoot} className={name === 'home' ? 'wireframe wf-art-home' : 'wireframe'}
     role={name === 'home' ? undefined : 'dialog'} aria-modal={name === 'home' ? undefined : true} aria-label={page.title || titles[name]}
     onKeyDown={event => {
@@ -566,24 +621,38 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
     }}>
     <header className="wf-header">
-      {pages.length > 1 && <button className="wf-nav" onClick={leave} aria-label={fromHome ? '返回雪屋' : '返回'}>
+      {pages.length > 1 && <button className="wf-nav" disabled={practiceLocked} onClick={leave} aria-label={fromHome ? '返回雪屋' : '返回'}>
         <img src={'/assets/wireframe/' + (fromHome ? 'home' : 'back') + '.svg'} alt=""/>
       </button>}
       <h1>{page.title || titles[name]}</h1>
       {name === 'home' && <button className="wf-mode wf-demo-entry" onClick={demoMenu}>内容演示</button>}
       {name === 'chat' && <div className="wf-mode">{demoChat ? '本地模拟对话' : '服务端文字对话'}</div>}
-      {name !== 'home' && name !== 'chat' && (USE_MOCK || ['zhihu','plan','practice','follow','adjust','review','done','entry','share'].includes(name)) &&
+      {name !== 'home' && name !== 'chat' && (USE_MOCK || ['zhihu','done','entry','share'].includes(name)) &&
         <div className="wf-mode">{USE_MOCK ? '本地模拟模式' : '本地演示内容'}</div>}
       {name === 'chat' && <button className="wf-more" onClick={chatMenu} aria-label="更多操作" aria-haspopup="dialog">···</button>}
     </header>
     <div className={'wf-body wf-body-' + name} ref={body} onScroll={event => {
       positions.current[scrollKey] = event.currentTarget.scrollTop
       if (name === 'chat') thread.setReadScrollTop?.(event.currentTarget.scrollTop)
-    }}>{(storageError || practiceThread.storageError || toast) && <p role={storageError || practiceThread.storageError ? 'alert' : 'status'}>{storageError || practiceThread.storageError ? '无法写入本地存储，输入仍留在页面；请检查浏览器存储后重试。' : toast}</p>}{contents}</div>
-    {actions}
+    }}>
+      {remotePractices.loading && ((name === 'bag' && myTab === '我的实践') || name === 'plan') && <p role="status">正在加载实践…</p>}
+      {remotePractices.saving && <p role="status">正在保存实践…</p>}
+      {!sheet && practiceError}
+      <div style={{ display: 'contents' }} inert={practiceLocked ? '' : undefined}>
+        {(storageError || practiceThread.storageError || remotePractices.storageError || toast) &&
+          <p role={storageError || practiceThread.storageError || remotePractices.storageError ? 'alert' : 'status'}>{storageError || practiceThread.storageError || remotePractices.storageError ? '无法写入本地存储，输入仍留在页面；请检查浏览器存储后重试。' : toast}</p>}
+        {id && !item && ['practice', 'plan', 'record', 'follow', 'adjust', 'review', 'done', 'entry', 'share'].includes(name)
+          ? <p role="status">这次实践已不在当前列表。</p> : contents}
+      </div>
+    </div>
+    <div style={{ display: 'contents' }} inert={practiceLocked ? '' : undefined}>{actions}</div>
     {busy && <span className="wf-sr" role="status">看山正在采风</span>}
-    {sheet && <Sheet title={sheet.title} close={() => setSheet(null)}>{sheet.text && <p>{sheet.text}</p>}{sheet.extra}
-      {sheet.action && <Button primary onClick={() => { setSheet(null); sheet.action() }}>{sheet.label || '确认'}</Button>}
+    {sheet && <Sheet title={sheet.title} close={() => setSheet(null)}>
+      {practiceError}
+      <div style={{ display: 'contents' }} inert={practiceLocked ? '' : undefined}>
+        {sheet.text && <p>{sheet.text}</p>}{sheet.extra}
+        {sheet.action && <Button primary onClick={() => { setSheet(null); sheet.action() }}>{sheet.label || '确认'}</Button>}
+      </div>
     </Sheet>}
   </main>
 }

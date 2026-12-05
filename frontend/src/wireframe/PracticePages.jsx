@@ -33,7 +33,7 @@ export function PracticeList({ items, filter, setFilter, open }) {
   </>
 }
 
-export function PracticeDetail({ item, go, edit, openChat, footer, confirm, remove, onEdit }) {
+export function PracticeDetail({ item, go, edit, openChat, footer, confirm, remove, onEdit, live }) {
   const active = item.status === 'active'
   return <>
     <div className="wf-row"><small className="wf-tag">{statuses[item.status]}</small><small className="wf-tag">当前第{item.versions.length + 1}版</small></div>
@@ -45,10 +45,10 @@ export function PracticeDetail({ item, go, edit, openChat, footer, confirm, remo
       <Button onClick={onEdit}>编辑未开始方案</Button>
       <Button onClick={() => confirm({
         title: '开始提醒',
-        text: '时间仅在这台设备上留档。当前版本暂未接入通知投递。',
-        extra: <Reminder value={item.reminder} save={value => edit({ reminder: value })}/>,
+        text: live ? '时间随实践保存。' : '时间保存在这台设备。',
+        extra: <Reminder value={item.reminder} save={(value, done) => edit({ reminder: value }, done)}/>,
       })}>{item.reminder ? '已记录提醒时间：' + item.reminder.replace('T', ' ') : '未设置开始提醒'}</Button>
-      <Button onClick={() => confirm({ title: '删除未开始的实践？', text: '仅删除这份本地实践；原来源与聊天保留。', label: '删除实践', action: remove })}>删除实践</Button>
+      <Button onClick={() => confirm({ title: '删除未开始的实践？', text: '删除后这份实践会从列表移除。', label: '删除实践', action: remove })}>删除实践</Button>
     </div>}
     <h3>实践时间线</h3>
     {[...item.records].reverse().map(record => <div key={record.id}><small>{new Date(record.time).toLocaleDateString('zh-CN')} · 真实反馈 / 第{record.version}版</small><p>{record.text}</p></div>)}
@@ -76,9 +76,9 @@ function Reminder({ value, save }) {
   const [time, setTime] = useState(value || '')
   const [saved, setSaved] = useState(false)
   return <>
-    <p>只记录在当前浏览器，不会发送通知。</p>
+    <p>此设置用于记录时间。</p>
     <Field label="提醒时间" type="datetime-local" value={time} onChange={event => { setTime(event.target.value); setSaved(false) }}/>
-    <Button onClick={() => { if (save(time)) setSaved(true) }}>保存时间</Button>
+    <Button onClick={() => save(time, () => setSaved(true))}>保存时间</Button>
     {saved && <p role="status">{time ? '提醒时间已记录' : '已清除提醒时间'}</p>}
   </>
 }
