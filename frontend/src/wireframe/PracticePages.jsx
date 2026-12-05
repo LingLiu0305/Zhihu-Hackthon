@@ -1,0 +1,164 @@
+import { useState } from 'react'
+import { Button, Card, Field, Tabs } from './ui.jsx'
+import { publicPost, statuses } from './practice.js'
+
+export const shareLabels = {
+  private: '仅自己可见', draft: '公开草稿待发布', copied: '已复制，发布未确认', opened: '已打开知乎，发布未确认', published: '用户自报已发布 · 未核验',
+}
+
+export function PlanFields({ draft, edit }) {
+  return <>
+    <Field label="目标" value={draft.title} onChange={event => edit({ title: event.target.value })}/>
+    <Field label="行动内容" multiline value={draft.action} onChange={event => edit({ action: event.target.value })}/>
+    <div className="wf-row">
+      <Field label="实践周期" value={draft.period} onChange={event => edit({ period: event.target.value })}/>
+      <Field label="记录频率" value={draft.frequency} onChange={event => edit({ frequency: event.target.value })}/>
+    </div>
+  </>
+}
+
+export function PracticeList({ items, filter, setFilter, open }) {
+  const filters = ['未开始', '进行中', '已结束']
+  const belongsToFilter = item => {
+    if (filter === '进行中') return item.status === 'active' || item.status === 'paused'
+    return statuses[item.status] === filter
+  }
+  return <>
+    <Tabs label="实践状态" choices={filters} value={filter} onChange={setFilter}/>
+    {items.filter(belongsToFilter).map(item => <Card key={item.id}>
+      <h2>{item.title}</h2><p>{item.action}</p>{item.status === 'paused' && <small className="wf-tag">已搁置 · 暂停关心，仍在进行中</small>}
+      <Button onClick={() => open(item.id)}>查看这次实践</Button>
+    </Card>)}
+    {!items.some(belongsToFilter) && <p className="wf-muted">这里暂时没有{filter}的实践。</p>}
+  </>
+}
+
+export function PracticeDetail({ item, go, edit, openChat, footer, confirm, remove, onEdit }) {
+  const active = item.status === 'active'
+  return <>
+    <div className="wf-row"><small className="wf-tag">{statuses[item.status]}</small><small className="wf-tag">当前第{item.versions.length + 1}版</small></div>
+    <h2>{item.title}</h2>
+    <p>当前行动<br/>{item.action}</p>
+    <small>{item.period} · {item.frequency}</small>
+    {item.source && <p><Button onClick={() => go('experience', { source: item.source })}>来源与参考经验</Button></p>}
+    {item.status === 'ready' && <div className="wf-actions">
+      <Button onClick={onEdit}>编辑未开始方案</Button>
+      <Button onClick={() => confirm({
+        title: '开始提醒',
+        text: '时间仅在这台设备上留档。当前版本暂未接入通知投递。',
+        extra: <Reminder value={item.reminder} save={value => edit({ reminder: value })}/>,
+      })}>{item.reminder ? '已记录提醒时间：' + item.reminder.replace('T', ' ') : '未设置开始提醒'}</Button>
+      <Button onClick={() => confirm({ title: '删除未开始的实践？', text: '仅删除这份本地实践；原来源与聊天保留。', label: '删除实践', action: remove })}>删除实践</Button>
+    </div>}
+    <h3>实践时间线</h3>
+    {[...item.records].reverse().map(record => <div key={record.id}><small>{new Date(record.time).toLocaleDateString('zh-CN')} · 真实反馈 / 第{record.version}版</small><p>{record.text}</p></div>)}
+    {item.startedAt && <small>{new Date(item.startedAt).toLocaleDateString('zh-CN')} · 开始实践 / 第1版</small>}
+    {item.versions.length > 0 && <details><summary>查看当时方案与调整原因</summary>
+      {item.versions.map((version, index) => <p key={index}>第{version.version || index + 1}版 · 原做法：{version.from || version.action}<br/>{version.to && <>新做法：{version.to}<br/></>}原因：{version.reason}</p>)}
+    </details>}
+    {active && <div className="wf-actions">
+      <Button onClick={() => go('follow', { id: item.id })}>结合反馈调整方案</Button>
+      <Button onClick={() => confirm({ title: '搁置这次实践？', text: '方案和记录会保留，可以随时继续。', action: () => edit({ status: 'paused' }) })}>搁置实践</Button>
+      <Button onClick={() => go('review', { id: item.id })}>结束实践并复盘</Button>
+    </div>}
+    {item.status === 'paused' && <div className="wf-actions"><Button onClick={() => go('follow', { id: item.id })}>搁置期间调整方案</Button><Button onClick={() => go('review', { id: item.id })}>结束实践并复盘</Button></div>}
+    {item.status === 'ended' && <Button onClick={() => go(item.journalStatus === 'ready' || !item.journalStatus ? 'entry' : 'done', { id: item.id })}>{item.journalStatus === 'ready' || !item.journalStatus ? '打开手帐' : '继续准备手帐'}</Button>}
+    {footer(<>
+      {item.status === 'ready' && <Button primary onClick={() => edit({ status: 'active', startedAt: new Date().toISOString() })}>开始这次实践</Button>}
+      {active && <Button primary onClick={() => go('record', { id: item.id })}>记录真实情况</Button>}
+      {item.status === 'paused' && <Button primary onClick={() => edit({ status: 'active', resumedAt: new Date().toISOString() })}>继续这次实践</Button>}
+      {item.status !== 'ended' && <Button onClick={() => openChat({ id: item.id, source: item.source })}>带着这次实践聊聊</Button>}
+    </>)}
+  </>
+}
+
+function Reminder({ value, save }) {
+  const [time, setTime] = useState(value || '')
+  const [saved, setSaved] = useState(false)
+  return <>
+    <p>只记录在当前浏览器，不会发送通知。</p>
+    <Field label="提醒时间" type="datetime-local" value={time} onChange={event => { setTime(event.target.value); setSaved(false) }}/>
+    <Button onClick={() => { if (save(time)) setSaved(true) }}>保存时间</Button>
+    {saved && <p role="status">{time ? '提醒时间已记录' : '已清除提醒时间'}</p>}
+  </>
+}
+
+const reviewQuestions = [
+  ['attempted', '这次实际尝试了吗？', ['尝试过', '没有真正尝试']],
+  ['result', '这种方法适合你吗？', ['有一点帮助', '暂时无法判断']],
+  ['next', '之后更想怎样？', ['以后可以再试', '先不继续']],
+]
+
+export function ReviewPage({ item, edit, submit, footer, close }) {
+  const [editing, setEditing] = useState(false)
+  const review = item.reviewDraft || { summary: item.records.at(-1)?.text || item.action }
+  const set = patch => edit({ reviewDraft: { ...review, ...patch } })
+  const complete = reviewQuestions.every(([key]) => review[key]) && review.summary.trim()
+  return <>
+    <p>关联实践：{item.title}<br/>本次记录、方案与讨论始终保留在同一次实践中。</p>
+    <Card><h2>本地拼装的复盘草稿 · 非模型结果</h2>
+      {editing ? <Field label="修正总结" multiline value={review.summary} onChange={event => set({ summary: event.target.value })}/> : <p>{review.summary}</p>}
+      <Button onClick={() => setEditing(!editing)}>{editing ? '完成修正' : '这里不准确，修正一下'}</Button>
+    </Card>
+    {reviewQuestions.map(([key, label, choices]) => <fieldset key={key} className="wf-review-options"><legend>{label}</legend>
+      {choices.map(value => <button key={value} aria-pressed={review[key] === value} onClick={() => set({ [key]: value })}>{value}</button>)}
+    </fieldset>)}
+    {footer(<><Button primary disabled={!complete} onClick={() => submit(review)}>{complete ? '提交复盘，生成手帐初稿' : '请先完成上方选择'}</Button>
+      <Button onClick={close}>稍后继续，先回实践</Button></>)}
+  </>
+}
+
+export function SharePage({ item, edit, close, footer }) {
+  const initialBody = publicPost(item).split('\n\n').slice(1).join('\n\n')
+  const [title, setTitle] = useState(item.publicTitleDraft ?? item.title)
+  const [body, setBody] = useState(item.publicBodyDraft ?? initialBody)
+  const [include, setInclude] = useState(false)
+  const [error, setError] = useState('')
+  const [copied, setCopied] = useState(false)
+  const [copying, setCopying] = useState(false)
+  const publicBody = body.trim() + (include && item.privateNote ? '\n\n个人感想：' + item.privateNote : '')
+  const snapshot = title.trim() + '\n\n' + publicBody
+  const updatePublicDraft = patch => edit({ ...patch, ...(item.sharing === 'private' ? { sharing: 'draft' } : {}) })
+  const copy = async () => {
+    if (!title.trim() || !body.trim() || copying) return
+    setCopying(true)
+    setError('')
+    try {
+      await navigator.clipboard.writeText(snapshot)
+      const persisted = edit({ copiedPost: snapshot, copiedAt: new Date().toISOString(), publicTitleDraft: title, publicBodyDraft: body,
+        ...(item.sharing !== 'published' ? { sharing: 'copied' } : {}) })
+      setCopied(true)
+      if (!persisted) setError('内容已复制，但本地状态保存失败；请先保留编辑框中的文字。')
+    } catch {
+      setError('复制失败，标题与正文仍在编辑框中。请重试或手动复制。')
+    } finally {
+      setCopying(false)
+    }
+  }
+  return <>
+    <small>本地拼装的公开草稿 · 尚未发布</small>
+    <Field label="经验帖标题" value={title} onChange={event => { setTitle(event.target.value); setCopied(false); updatePublicDraft({ publicTitleDraft: event.target.value }) }}/>
+    <Field label="准备公开的正文" multiline value={body} onChange={event => { setBody(event.target.value); setCopied(false); updatePublicDraft({ publicBodyDraft: event.target.value }) }}/>
+    <label className="wf-choice"><input type="checkbox" checked={include} disabled={!item.privateNote || copying} onChange={event => setInclude(event.target.checked)}/>本次复制时加入已保存的私人感想</label>
+    <p className="wf-muted">私人感想默认不进入正文；修改私人内容不会改动已经复制的公开快照。</p>
+    {item.copiedPost && <details><summary>查看上次已复制的内容</summary><p className="wf-pre">{item.copiedPost}</p></details>}
+    {error && <p role="alert">{error}</p>}
+    {copied && <p role="status">已复制到剪贴板，尚未发布。</p>}
+    {item.sharing === 'opened' && <p role="status">已打开知乎；是否发布仍由你确认。</p>}
+    {item.sharing === 'published' && <p role="status">你已自报发布，尚未得到知乎核验。</p>}
+    {['opened', 'published'].includes(item.sharing) && <Card><h2>这次发布了吗？</h2>
+      <Button onClick={() => edit({ sharing: 'published', selfReportedAt: new Date().toISOString() })}>我已发布 · 未核验</Button>
+      <Button onClick={() => edit({ sharing: 'copied' })}>还没发 / 暂不确定</Button>
+    </Card>}
+    {footer(<>
+      <Button primary disabled={copying || !title.trim() || !body.trim()} onClick={copy}>{copying ? '正在复制…' : '确认内容并复制'}</Button>
+      {(copied || item.copiedPost) && <Button onClick={() => {
+        const opened = window.open('https://www.zhihu.com/creator', '_blank')
+        if (!opened) { setError('未能打开知乎，请允许新窗口后重试。'); return }
+        opened.opener = null
+        if (!edit({ sharing: 'opened', openedAt: new Date().toISOString() })) setError('知乎已打开，但本地状态未保存。')
+      }}>前往知乎发布 ↗</Button>}
+      <Button onClick={close}>暂不分享，保留公开草稿</Button>
+    </>)}
+  </>
+}

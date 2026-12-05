@@ -16,6 +16,7 @@
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 
 html, body, #root { height: 100%; margin: 0; }
+#root { display: grid; place-items: center; }
 
 body {
   font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
@@ -140,11 +141,6 @@ textarea, input {
   background: #fff7e2; border: 1px dashed #d9c08a; border-radius: 12px; padding: 14px;
   line-height: 1.6;
 }
-.status-bar {
-  position: absolute; top: 10px; left: 10px; z-index: 6;
-  font-size: 11px; color: #cdd7ea; background: rgba(0,0,0,.3);
-  padding: 4px 8px; border-radius: 8px;
-}
 .error-box { background: #fdecec; border: 1px solid #f3b4b4; color: #a33; border-radius: 10px; padding: 12px; }
 
 /* Scene 的空白透明层不拦截物件点击，热点保留点击能力。 */
@@ -192,7 +188,6 @@ textarea, input {
 .hotspot--bag { left: 8%; top: auto; bottom: max(7%, env(safe-area-inset-bottom)); width: 36%; height: 11%; }
 .hotspot--journal { left: auto; right: 8%; top: auto; bottom: max(7%, env(safe-area-inset-bottom)); width: 36%; height: 11%; }
 .home-legacy-note { position: absolute; z-index: 7; top: 40px; left: 16px; right: 16px; margin: 0; padding: 8px 10px; border-radius: 10px; background: rgba(15,24,48,.72); color: #fff; font: 12px/18px var(--ks-font-family); text-align: center; pointer-events: none; }
-.status-bar { z-index: 8; color: #fff; }
 .conversation-overlay { position: absolute; inset: 0; z-index: 30; background: rgba(10,16,30,.58); }
 .conversation-overlay.is-closed { visibility: hidden; pointer-events: none; }
 .conversation-overlay.is-open { visibility: visible; pointer-events: auto; }
