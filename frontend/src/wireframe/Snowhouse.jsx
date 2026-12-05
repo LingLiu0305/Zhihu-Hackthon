@@ -319,7 +319,8 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
         </p>)}
         {thread.pending && !thread.messages.some(message => message.messageId === thread.pending.optimisticId) &&
           <p className="wf-bubble from-user">{thread.pending.displayContent || thread.pending.content}</p>}
-        {thread.sending && <p role="status">{thread.status === 'confirming' ? '正在确认上一条消息…' : '看山正在回复…'}</p>}
+        {thread.sending && !thread.loading && <p role="status">看山正在回复…</p>}
+        {thread.status === 'confirming' && <p role="status">正在确认上一条消息…</p>}
         {thread.error && <p role="alert">{thread.error} <Button onClick={() => {
           if (thread.missing || thread.errorCode === 'REQUEST_CONFLICT') thread.startNew()
           else if (thread.ready) thread.send('', true)
@@ -570,7 +571,8 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
       </button>}
       <h1>{page.title || titles[name]}</h1>
       {name === 'home' && <button className="wf-mode wf-demo-entry" onClick={demoMenu}>内容演示</button>}
-      {name !== 'home' && (USE_MOCK || ['zhihu','plan','practice','follow','adjust','review','done','entry','share'].includes(name)) &&
+      {name === 'chat' && <div className="wf-mode">{demoChat ? '本地模拟对话' : '服务端文字对话'}</div>}
+      {name !== 'home' && name !== 'chat' && (USE_MOCK || ['zhihu','plan','practice','follow','adjust','review','done','entry','share'].includes(name)) &&
         <div className="wf-mode">{USE_MOCK ? '本地模拟模式' : '本地演示内容'}</div>}
       {name === 'chat' && <button className="wf-more" onClick={chatMenu} aria-label="更多操作" aria-haspopup="dialog">···</button>}
     </header>
