@@ -695,7 +695,8 @@ export function createStore(databasePath = defaultDatabasePath()) {
         const state = getHarness(sessionId, conversationId)
         const confirmed = state?.phase === 'PRACTICING' && state.confirmedVersionId === versionId
           ? state : confirmVersion(state, versionId)
-        const updated = queueConfirmedPlan(sessionId, confirmed, message)
+        const updated = confirmed.phase === 'PRACTICING'
+          ? queueConfirmedPlan(sessionId, confirmed, message) : confirmed
         if (updated !== state) {
           updated.revision = state.revision + 1
           writeHarness.run(sessionId, conversationId, JSON.stringify(updated))
@@ -723,10 +724,11 @@ export function createStore(databasePath = defaultDatabasePath()) {
             throw attachCode(new Error('请先确认当前计划版本'), 'PLAN_VERSION_CONFLICT')
           }
           const confirmed = confirmVersion(state, messageId)
-          exploreId = confirmed.exploration?.exploreId ?? null
-          writeHarness.run(sessionId, conversationId, JSON.stringify({
-            ...confirmed, phase: 'PRACTICING', revision: state.revision + 1,
-          }))
+          const practicing = { ...confirmed, phase: 'PRACTICING', revision: state.revision + 1 }
+          const updated = requireConfirmation || confirmed === state
+            ? queueConfirmedPlan(sessionId, practicing, message) : practicing
+          exploreId = updated.exploration?.exploreId ?? null
+          writeHarness.run(sessionId, conversationId, JSON.stringify(updated))
         }
         const metadata = decodeConversationPractice(db.prepare(`INSERT INTO conversation_practices
           (id, session_id, conversation_id, message_id, title, timing, first_action, plan_json, started_at, explore_id)

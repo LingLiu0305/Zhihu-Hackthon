@@ -21,8 +21,8 @@ export function ChatPracticeStart({ draft, onStarted }) {
     setBusy(true)
     setError('')
     try {
-      const practice = await startChatPractice({ ...draft, firstAction: firstAction.trim() }, controller.signal)
-      if (!controller.signal.aborted) onStarted(practice)
+      const { practice, harness } = await startChatPractice({ ...draft, firstAction: firstAction.trim() }, controller.signal)
+      if (!controller.signal.aborted) onStarted(practice, harness)
     } catch (error) {
       if (!controller.signal.aborted) {
         setError(error.message)

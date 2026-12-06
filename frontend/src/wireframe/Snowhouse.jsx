@@ -207,7 +207,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
       }
     }
     const first = plan.sections[0].steps[0]
-    go('agent-start', { draft: {
+    go('agent-start', { setHarness: thread.setHarness, draft: {
       conversationId, messageId: message.messageId, title: plan.title, timing: plan.timing,
       ...(planVersion && { versionId: planVersion.versionId }),
       firstAction: [first.label, first.detail].filter(Boolean).join('：').slice(0, 300),
@@ -496,7 +496,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
           </details>}
           </article>
         })}
-        {thread.harness?.exploration && <PlanExploration
+        {thread.harness?.phase === 'PRACTICING' && thread.harness.exploration && <PlanExploration
           key={thread.harness.exploration.exploreId || thread.harness.exploration.versionId}
           {...thread.harness.exploration} retry={() => retryPlanExploration(thread.harness.exploration.versionId)}/>}
         {thread.harness?.phase === 'PROPOSAL' && !thread.pending && !thread.sending && <div className="wf-actions">
@@ -522,7 +522,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
             setCandidate(''); setToast('已放入我的背包。')
           }}>确认问题</Button><Button onClick={() => setCandidate('')}>先继续聊</Button>
         </Card>}
-        {lastUser && !feedbackCandidate && recordablePractices.length > 0 &&
+        {lastUser && !feedbackCandidate && (scopedChat || thread.harness?.phase === 'PRACTICING') && recordablePractices.length > 0 &&
           !recordablePractices.some(practice => practice.records.some(record => record.sourceMessageId === lastUser.messageId)) &&
           <Button onClick={() => {
             setFeedbackCandidate(questionText)
@@ -635,7 +635,8 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
       break
     }
     case 'agent-start':
-      contents = page.draft && <ChatPracticeStart draft={page.draft} onStarted={practice => {
+      contents = page.draft && <ChatPracticeStart draft={page.draft} onStarted={(practice, harness) => {
+        if (harness) page.setHarness?.(page.draft.conversationId, harness)
         remotePractices.reload()
         go('agent-practice', { id: practice.id, initialPractice: practice }, true)
       }}/>

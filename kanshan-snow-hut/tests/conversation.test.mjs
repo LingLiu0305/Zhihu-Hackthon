@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { createStore } from '../lib/store.mjs'
 
@@ -760,11 +761,14 @@ test('E02–E08/E11/E12 proposal, revision, confirmation, restart, and practice 
   assert.equal((await practice.POST(make(start))).status, 409)
   const confirmed = await data(await practice.POST(make(confirm)))
   assert.equal(confirmed.harness.confirmedVersionId, v2.versionId)
-  const automatic = confirmed.harness.exploration
-  assert.equal(automatic.versionId, v2.versionId)
-  assert.equal(routeStore.getExploration(cookie.split('=')[1], automatic.exploreId).status, 'exploring')
-  assert.equal(routeStore.getExploration(other.split('=')[1], automatic.exploreId), null)
-  assert.deepEqual((await data(await practice.POST(make(confirm)))).harness.exploration, automatic)
+  assert.equal(confirmed.harness.exploration, undefined)
+  assert.equal(routeStore.listConversationPractices(cookie.split('=')[1]).length, 0)
+  const check = new DatabaseSync(dbPath, { readOnly: true })
+  try {
+    assert.equal(check.prepare('SELECT count(*) AS count FROM explorations WHERE session_id = ?')
+      .get(cookie.split('=')[1]).count, 0)
+  } finally { check.close() }
+  assert.equal((await data(await practice.POST(make(confirm)))).harness.exploration, undefined)
   const reopened = createStore(dbPath)
   try {
     const sessionId = cookie.split('=')[1]
@@ -774,12 +778,18 @@ test('E02–E08/E11/E12 proposal, revision, confirmation, restart, and practice 
   const restored = await data(handlers.GET(request(null, { cookie, conversationId })))
   assert.equal(restored.harness.phase, 'PLAN_REVIEW')
   assert.equal(restored.harness.confirmedVersionId, v2.versionId)
-  assert.deepEqual(restored.harness.exploration, automatic)
+  assert.equal(restored.harness.exploration, undefined)
   assert.equal((await practice.POST(make(start, other))).status, 404)
   const [first, retry] = await Promise.all([practice.POST(make(start)).then(data), practice.POST(make(start)).then(data)])
   assert.equal(first.practice.id, retry.practice.id)
   assert.equal(first.practice.planVersion.versionId, v2.versionId)
+  const practicing = (await data(handlers.GET(request(null, { cookie, conversationId })))).harness
+  const automatic = practicing.exploration
+  assert.equal(automatic.versionId, v2.versionId)
   assert.equal(first.practice.exploreId, automatic.exploreId)
+  assert.equal(retry.practice.exploreId, automatic.exploreId)
+  assert.equal(routeStore.getExploration(cookie.split('=')[1], automatic.exploreId).status, 'exploring')
+  assert.equal(routeStore.getExploration(other.split('=')[1], automatic.exploreId), null)
   assert.equal(first.practice.plan.sections[0].steps[1].detail, changed.sections[0].steps[1].detail)
   assert.equal((await data(handlers.GET(request(null, { cookie, conversationId })))).harness.phase, 'PRACTICING')
 })

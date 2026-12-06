@@ -80,7 +80,7 @@ export async function POST(request: Request) {
       timing: field(body.timing, 48),
     });
     return practice
-      ? practiceResponse(practice)
+      ? apiSuccess({ practice, harness: store.getHarness(sessionId, conversationId) })
       : apiFailure("CONVERSATION_NOT_FOUND", "找不到这条计划所在的对话。", 404);
   });
 }

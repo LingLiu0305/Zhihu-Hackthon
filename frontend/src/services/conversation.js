@@ -136,8 +136,7 @@ export async function confirmChatPlan(conversationId, versionId, signal) {
 }
 
 export async function startChatPractice(input, signal) {
-  const data = await request(practicePath, { signal, method: 'POST', body: JSON.stringify(input) })
-  return data.practice
+  return request(practicePath, { signal, method: 'POST', body: JSON.stringify(input) })
 }
 
 export async function prepareChatPracticeReview(id, signal) {
