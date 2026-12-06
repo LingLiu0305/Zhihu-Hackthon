@@ -45,7 +45,7 @@ for await (const line of input) {
       })
       conversationId = data.conversationId
       console.log(`看山 > ${data.assistantMessage.content}`)
-      console.log(JSON.stringify({ conversationId, sources: data.assistantMessage.sources, debug: data.debug }, null, 2))
+      console.log(JSON.stringify({ conversationId, plan: data.assistantMessage.plan, sources: data.assistantMessage.sources, debug: data.debug }, null, 2))
     }
   } catch (error) {
     console.error(error.message)

@@ -35,11 +35,19 @@ export type ExploreRecord = {
   updatedAt: number
 }
 
+export type ConversationPlan = {
+  title: string
+  timing: string
+  followUp: string
+  sections: { title: string; steps: { label: string; detail: string }[] }[]
+}
+
 export type ConversationMessage<Role extends 'user' | 'assistant'> = {
   messageId: string
   role: Role
   content: string
   createdAt: string
+  plan?: ConversationPlan
   sources?: { sourceId: string; title: string; url: string }[]
 }
 

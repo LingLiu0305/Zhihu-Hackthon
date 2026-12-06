@@ -42,6 +42,19 @@
 
 服务端配置 `KANSHAN_AGENT_ENABLED=true` 后，现有文字入口按需调用真实知乎搜索，使用会话摘要和同一匿名用户的相关记忆生成回复。原 GET/POST 请求及响应字段继续可用。`assistantMessage.sources` 是可选的数组，每项包含 `sourceId`、`title`、`url`。其 URL 由服务端按本次知乎搜索结果映射。H5 将结构化来源放在回复下方的折叠区，只显示可点击的标题。早期保存的回复正文可能带有重复的来源尾部，H5 会在读取时去除该尾部。
 
+当 Agent 生成可执行计划时，`assistantMessage.plan` 包含标题、用时、分组步骤和可选追问，随聊天持久化。正文提供简短导语。普通聊天继续使用 `content`，无需读取计划字段。旧版特定的 Markdown 计划列表在 H5 恢复时会转为卡片。
+
+```json
+{
+  "plan": {
+    "title": "考前复习计划",
+    "timing": "每天 40 分钟",
+    "sections": [{"title":"每日安排","steps":[{"label":"闭卷回忆","detail":"用 10 分钟写出三个知识点。"}]}],
+    "followUp": ""
+  }
+}
+```
+
 请求仍为 `POST /api/conversation`，配合同源匿名 Cookie。首轮示例：
 
 ```json

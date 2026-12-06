@@ -1,3 +1,5 @@
+import { normalizeConversationPlan } from "./conversationPlan.js"
+
 class ConversationApiError extends Error {
   constructor(message, { code = null, status = 0 } = {}) {
     super(message)
@@ -95,7 +97,7 @@ export async function getConversation(conversationId, { signal } = {}) {
   if (!(data.conversationId === null || typeof data.conversationId === 'string') || !validMessages) {
     throw new ConversationApiError('聊天服务的会话恢复数据格式不符合约定')
   }
-  return { ...data, messages: data.messages.map(normalizeAssistantSources) }
+  return { ...data, messages: data.messages.map(message => normalizeConversationPlan(normalizeAssistantSources(message))) }
 }
 
 export async function postConversation({ requestId, content, conversationId, signal }) {
@@ -109,7 +111,7 @@ export async function postConversation({ requestId, content, conversationId, sig
   if (typeof data.conversationId !== 'string' || data.userMessage?.role !== 'user' || data.assistantMessage?.role !== 'assistant') {
     throw new ConversationApiError('聊天服务的发送响应格式不符合约定')
   }
-  return { ...data, assistantMessage: normalizeAssistantSources(data.assistantMessage) }
+  return { ...data, assistantMessage: normalizeConversationPlan(normalizeAssistantSources(data.assistantMessage)) }
 }
 
 export { ConversationApiError }

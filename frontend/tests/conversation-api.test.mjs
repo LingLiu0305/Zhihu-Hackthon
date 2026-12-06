@@ -45,3 +45,19 @@ test('restored and newly received sources stay separate from the reply body', as
   assert.deepEqual(restored.messages, [userMessage, sent.assistantMessage])
   assert.deepEqual(sent.assistantMessage.sources, [source])
 })
+
+test('restoring a text-only study plan extracts schedules while keeping surrounding conversation', async t => {
+  const message = {
+    messageId: 'a', role: 'assistant', createdAt: '2026-12-06',
+    content: '先从短时专注开始。\n\n**每天的复习模板（约 40 分钟）**\n1. 第 1 轮：闭卷回忆。\n2. 第 2 轮：复习错题。\n\n**考前怎么推进**\n- 考前一周：重点练真题。\n- 考前一天：回看易错点。\n\n你考哪门科目？可以再细化每天的安排。',
+  }
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    ok: true, data: { conversationId: 'c', messages: [message] },
+  }))
+  const { messages: [reply] } = await getConversation('c')
+  assert.equal(reply.plan.title, '复习计划')
+  assert.equal(reply.plan.timing, '约 40 分钟')
+  assert.deepEqual(reply.plan.sections[1].steps[0], { label: '考前一周', detail: '重点练真题。' })
+  assert.equal(reply.content, '先从短时专注开始。')
+  assert.equal(reply.plan.followUp, '你考哪门科目？可以再细化每天的安排。')
+})

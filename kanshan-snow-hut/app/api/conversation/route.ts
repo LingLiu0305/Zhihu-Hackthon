@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { CardModelError } from "@/lib/card-model";
-import { extractAgentMemories, runAgent, summarizeAgentHistory } from "@/lib/agent";
+import { conversationModelContent, extractAgentMemories, runAgent, summarizeAgentHistory } from "@/lib/agent";
 import { attachSessionHeaders, getAnonymousSession } from "@/lib/anonymous-session";
 import { apiFailure, apiSuccess, isRecord, readJson } from "@/lib/api-response";
 import { store } from "@/lib/store-instance.mjs";
@@ -85,7 +85,7 @@ async function sendMessage(request: Request, sessionId: string) {
       userMessage = staged.pending;
     }
     const context = history.flatMap(turn => [turn.userMessage, turn.assistantMessage])
-      .map(({ role, content }) => ({ role, content: content.slice(0, maxInputLength) }));
+      .map(message => ({ role: message.role, content: conversationModelContent(message).slice(0, maxInputLength) }));
     const summary = agentEnabled && conversationId ? store.getAgentSummary(sessionId, conversationId) : null;
     const memoryEpoch = agentEnabled ? store.getAgentMemoryEpoch(sessionId) : 0;
     const signal = AbortSignal.timeout(27_000);
@@ -113,6 +113,7 @@ async function sendMessage(request: Request, sessionId: string) {
           role: "assistant",
           content: answer.trim(),
           ...(agent ? { sources: agent.sources } : {}),
+          ...(agent?.plan ? { plan: agent.plan } : {}),
           createdAt: new Date().toISOString(),
         },
       },

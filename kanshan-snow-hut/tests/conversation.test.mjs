@@ -363,3 +363,30 @@ test('Agent diagnostics require an explicit header and are excluded in productio
     }
   }
 })
+
+test('Agent returns and restores a compact plan card and includes its steps in follow-up context', async t => {
+  process.env.KANSHAN_AGENT_ENABLED = 'true'
+  t.after(() => delete process.env.KANSHAN_AGENT_ENABLED)
+  const cookie = await sessionCookie()
+  const plan = {
+    title: '考前复习计划', timing: '每天 40 分钟', followUp: '你考哪门科目？',
+    sections: [
+      { title: '每日安排', steps: [{ label: '闭卷回忆', detail: '先写出三个知识点。' }, { label: '核对', detail: '标出遗漏和错题。' }] },
+    ],
+  }
+  let answerContext
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { messages } = JSON.parse(options.body)
+    if (messages[0].content.includes('检索决策')) return modelReply('{"query":null,"memoryNumbers":[]}')
+    if (messages[0].content.includes('提取长期记忆')) return modelReply('{"memories":[]}')
+    answerContext = JSON.parse(messages[1].content).context
+    return modelReply(JSON.stringify({ answer: '从这套节奏开始。', sourceNumbers: [], plan }))
+  })
+  const first = await data(await handlers.POST(request({ requestId: 'card', content: '排一个复习计划。' }, { cookie })))
+  assert.deepEqual(first.assistantMessage.plan, plan)
+  assert.equal(first.assistantMessage.content, '从这套节奏开始。')
+  const restored = await data(await handlers.GET(request(null, { cookie, conversationId: first.conversationId })))
+  assert.deepEqual(restored.messages[1].plan, plan)
+  await data(await handlers.POST(request({ requestId: 'card-details', content: '第二步怎么做？', conversationId: first.conversationId }, { cookie })))
+  assert.match(answerContext.at(-1).content, /标出遗漏和错题/)
+})

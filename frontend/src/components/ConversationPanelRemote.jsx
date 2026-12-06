@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import ConversationInput from './ConversationInput.jsx'
+import ConversationPlanCard from './ConversationPlanCard.jsx'
 import { sceneAssets, sceneAssetUrl } from '../sceneAssets.js'
 
 const FOCUSABLE = 'button:not(:disabled), textarea:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
@@ -127,9 +128,10 @@ export default function ConversationPanelRemote({ open, onClose, state, setDraft
           ? <p className="conversation-status" role="status">正在连接并恢复对话…</p>
           : null}
         {status.status === 'confirming' && <p className="conversation-status" role="status">{'\u6b63\u5728\u786e\u8ba4\u4e0a\u4e00\u6761\u6d88\u606f\u2026'}</p>}
-        {conversation.messages.map(message => <article key={message.messageId} className={'message message--' + message.role}>
+        {conversation.messages.map(message => <article key={message.messageId} className={'message message--' + message.role + (message.plan ? ' message--has-plan' : '')}>
           <span className="message-role">{message.role === 'user' ? '我' : '看山'}</span>
-          <p>{message.content}</p>
+          {message.content && <p>{message.content}</p>}
+          {message.plan && <ConversationPlanCard plan={message.plan} />}
           {message.role === 'assistant' && message.sources?.length > 0 && (
             <details className="message-sources">
               <summary>知乎来源（{message.sources.length}）</summary>
