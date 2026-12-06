@@ -152,8 +152,14 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     const previous = focusPositions.current[page.key]
     const restored = previous?.element?.isConnected ? previous.element : previous && [...pageRoot.current.querySelectorAll('button,input,textarea,a')]
       .find(element => previous.label ? element.getAttribute('aria-label') === previous.label : element.textContent === previous.text)
-    if (restored) restored.focus({ preventScroll: true })
-    else if (pages.length > 1) pageRoot.current?.querySelector('.wf-nav')?.focus({ preventScroll: true })
+    const composerField = pageRoot.current?.querySelector('.wf-composer textarea')
+    // Focusing the home composer opens chat, so restore focus to the scene's chat entry instead.
+    const target = name === 'home' && restored === composerField
+      ? pageRoot.current?.querySelector('[aria-label="和看山聊天"]')
+      : restored ?? (pages.length > 1
+        ? (name === 'chat' && page.focus ? composerField : pageRoot.current?.querySelector('.wf-nav'))
+        : null)
+    target?.focus({ preventScroll: true })
   }, [page.key])
   useEffect(() => {
     const onKey = event => {
