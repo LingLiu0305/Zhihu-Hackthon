@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import ConversationInput from './ConversationInput.jsx'
 import ConversationPlanCard from './ConversationPlanCard.jsx'
+import ConversationAnswer from './ConversationAnswer.jsx'
 import { sceneAssets, sceneAssetUrl } from '../sceneAssets.js'
 
 const FOCUSABLE = 'button:not(:disabled), textarea:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
@@ -130,21 +131,11 @@ export default function ConversationPanelRemote({ open, onClose, state, setDraft
         {status.status === 'confirming' && <p className="conversation-status" role="status">{'\u6b63\u5728\u786e\u8ba4\u4e0a\u4e00\u6761\u6d88\u606f\u2026'}</p>}
         {conversation.messages.map(message => <article key={message.messageId} className={'message message--' + message.role + (message.plan ? ' message--has-plan' : '')}>
           <span className="message-role">{message.role === 'user' ? '我' : '看山'}</span>
-          {message.content && <p>{message.content}</p>}
+          {message.role === 'assistant'
+            ? <ConversationAnswer content={message.content} sources={message.sources}/>
+            : message.content && <p>{message.content}</p>}
           {message.plan && <ConversationPlanCard plan={message.plan}
             onStart={onStartPractice && (() => onStartPractice(conversation.conversationId, message))} />}
-          {message.role === 'assistant' && message.sources?.length > 0 && (
-            <details className="message-sources">
-              <summary>知乎来源（{message.sources.length}）</summary>
-              <ul>
-                {message.sources.map(source => (
-                  <li key={source.sourceId}>
-                    <a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
         </article>)}
         {status.status === 'sending' && <p className="conversation-status" role="status">{'\u770b\u5c71\u6b63\u5728\u56de\u590d\u2026'}</p>}
         {status.status === 'restore_error' && <div className="conversation-error" role="alert">

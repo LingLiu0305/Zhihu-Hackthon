@@ -9,27 +9,26 @@
 
 ## 状态和行为
 
-| 当前阶段 | 用户或模型事件 | 后端执行 |
-| --- | --- | --- |
-| DISCOVERY | 普通对话、只表达目标、说明具体处境 | 回复或单问，继续收集有原话证据的事实 |
-| DISCOVERY | 已有目标和卡点或第一步，模型提议，用户当前未拒绝 | 进入 PROPOSAL |
-| PROPOSAL | 用户明确同意 | 允许模型生成 V1，进入 PLAN_REVIEW |
-| PROPOSAL / PLAN_REVIEW | 用户明确拒绝做计划 | 回到 DISCOVERY，清空当前提议和确认，保留历史 |
-| 任意 | 用户直接要求新计划 | 允许生成新计划 V1，进入 PLAN_REVIEW |
-| PLAN_REVIEW | 用户想改但未说明具体内容 | 追问，保留当前版本和阶段 |
-| PLAN_REVIEW | 用户要求改指定步骤 | 保留其他步骤，追加新版，等待重新确认 |
-| PLAN_REVIEW | 用户确认当前版本 | 记下所选版本，保持 PLAN_REVIEW |
-| PLAN_REVIEW | 用户开始已确认版本 | 同一事务写入实践和 PRACTICING 状态 |
-| PRACTICING | 重复提交同一版本 | 返回同一实践，按已存在的轮次流程继续 |
+看山根据对话决定直接给建议、追问、邀请共同规划或生成计划草案。用户已经给出的时长、频率和其他偏好作为约束，后端按用户原话核实这些事实。
 
-模型给出建议行为和当前用户原话引用。后端判断当前行为是否获授权，核对原话，选择步骤并应用改动。模型输出错误时原请求可重试。未授权的计划不会保存到聊天消息或用于创建实践。新消息由服务端标记，前端不会在这些消息上从纯文本生成计划卡。
+| 用户或模型事件 | 后端执行 |
+| --- | --- |
+| 模型直接回复或提问 | 保留回复，记录可核实的用户原话 |
+| 模型邀请共同拟计划 | 记录邀请，供界面显示相应操作 |
+| 用户暂缓计划 | 收起邀请，保留历史 |
+| 模型生成或修订草案 | 校验结构、关联计划版本。明确指定单步时，保留其余步骤 |
+| 用户确认当前版本 | 记录所选版本，保持 PLAN_REVIEW |
+| 用户开始已确认版本 | 同一事务写入实践和 PRACTICING 状态 |
+| 重复开始同一版本 | 返回同一实践 |
+
+后端只使用本轮检索候选中的链接。草案随聊天保留，实践写入仍由用户确认和开始操作触发。模型输出无效时原请求可重试。
 
 ## 实现文件
 
-- `kanshan-snow-hut/lib/agent-harness.ts` 阶段、用户要求和单步改版。
+- `kanshan-snow-hut/lib/agent-harness.ts` 对话状态记录、计划版本和单步改版。
 - `kanshan-snow-hut/lib/agent.ts` 模型结构、上下文划分、检索策略与来源校验。
 - `kanshan-snow-hut/lib/store.mjs`、`store.d.mts` SQLite v11、会话状态比较、版本归属、确认与事务。
-- `kanshan-snow-hut/app/api/conversation/route.ts`、`practice/route.ts`、`lib/api-response.ts` 聊天门控、开发诊断、确认和开始实践接口。见 [API.md](../API.md)。
+- `kanshan-snow-hut/app/api/conversation/route.ts`、`practice/route.ts`、`lib/api-response.ts` 聊天回复、开发诊断、确认和开始实践接口。见 [API.md](../API.md)。
 - `frontend/src/components/ConversationPlanCard.jsx`、`wireframe/Snowhouse.jsx`、两个对话 hook 及 `services/conversation*.js` 恢复状态、计划选择、主动调整和显示约束。
 - `kanshan-snow-hut/tests/conversation.test.mjs`、`frontend/tests/conversation-api.test.mjs` 确定性和界面层回归。
 - `kanshan-snow-hut/scripts/agent-harness-eval.mjs` 使用真实模型和知乎的合成会话评估，SQLite 写入临时数据库。
@@ -50,11 +49,13 @@ node --test tests/*.test.mjs src/wireframe/*.test.mjs
 npm run build
 ```
 
-确定性用例 E01–E12 对应未经授权拦截、确认和版本链、改版追问、持久化、重试及越权。E13–E15 由搜索失败、记忆更新和实践探索及手账回归覆盖。真实评估逐案记录模型 ID、输入、输出、是否使用知乎及通过结果。自动验收适用于阶段、出卡、来源和修改范围，自然度仍需阅读实际输出。
+回归测试覆盖直接建议、既定时长、草案确认和版本链、单步改版、持久化、重试及会话隔离。真实评估逐案记录模型 ID、输入、输出、是否使用知乎及通过结果。自然度需结合实际回复判断。
 
-授权使用明确短语和当前会话阶段判断。间接同意和无法定位的改动要求会继续问清楚。当前单步修改支持指定序号，完整重写需要明确指定范围。P2 的 Trace 页面、自动 Prompt 对比和动态任务规划留待后续。
+指定序号的单步修改由后端限制改动范围。P2 的 Trace 页面、自动 Prompt 对比和动态任务规划留待后续。
 
 ## 验收记录
+
+以下为首版 Harness 的历史验收结果。
 
 - 后端 70 项、前端 24 项自动化测试通过。ESLint、TypeScript、Next.js Webpack 生产构建及 Vite 生产构建通过。
 - 手机尺寸的浏览器用真实模型确认了先聊、邀请、V1、追问修改、V2、刷新和仅使用已确认的 V2 开始实践。

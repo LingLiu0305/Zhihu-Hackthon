@@ -599,3 +599,80 @@ body { background: #07162d; color: var(--ks-color-text); }
   border-left: 2px solid #b4a88a;
   white-space: pre-wrap;
 }
+
+.message-source-links {
+  list-style: none;
+  padding: 0;
+  white-space: normal;
+}
+
+.message-source-links li + li {
+  margin-top: 6px;
+}
+
+.message-source-links blockquote {
+  margin: 4px 0;
+  padding-inline-start: 8px;
+  border-inline-start: 2px solid currentColor;
+}
+
+/* Voice input (Web Speech API). Text entry keeps working when it is unavailable. */
+.conversation-input { position: relative; }
+.conversation-mic {
+  flex: 0 0 var(--ks-touch-min);
+  display: grid;
+  place-items: center;
+  width: var(--ks-touch-min);
+  height: var(--ks-touch-min);
+  min-height: var(--ks-touch-min);
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--ks-color-stroke) 32%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ks-color-text);
+  cursor: pointer;
+}
+.conversation-mic svg { pointer-events: none; }
+.conversation-mic:disabled { opacity: .5; cursor: default; }
+.conversation-mic.is-listening { border-color: #b23b3b; background: #b23b3b; color: #fff; }
+.conversation-speech-hint {
+  position: absolute;
+  right: 8px;
+  bottom: calc(100% + 6px);
+  max-width: 240px;
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(19, 31, 47, .9);
+  color: #fff;
+  font: 500 12px/18px var(--ks-font-family);
+}
+.conversation-speech-hint.is-error { background: #8f2f2f; }
+
+/* Return reminder: page-local toast shown only when the story return time is reached. */
+.wf-return-reminder {
+  position: fixed;
+  z-index: 60;
+  left: 50%;
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  width: min(360px, calc(100vw - 32px));
+  transform: translateX(-50%);
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: #fffdf8;
+  color: var(--ks-color-text);
+  box-shadow: 0 8px 30px rgba(19, 31, 47, .24);
+  font: 500 13px/20px var(--ks-font-family);
+}
+.wf-return-reminder p { margin: 0 0 8px; }
+.wf-return-reminder-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.wf-return-reminder-actions button {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid rgba(52, 52, 52, .2);
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { pollStatus } from '../services/api.js'
 import { selectChatPracticeCards, startChatPracticeExploration } from '../services/conversation.js'
 import CardModeLabel from './CardModeLabel.jsx'
+import { currentReturnPacing, hasReturnedToSnowhouse, practiceReturnAt, practiceReturnLabel, returnPacingNotice, useReturnClock } from '../wireframe/practiceExploration.js'
 
 export default function ChatPracticeKnowledge({ practice, onUpdate }) {
   const { id, exploreId, selectedCardIds } = practice
@@ -61,11 +62,15 @@ export default function ChatPracticeKnowledge({ practice, onUpdate }) {
 
   const visibleSelection = pendingSelection ?? selectedCardIds
   const result = snapshot && snapshot.id === exploreId ? snapshot.data : null
-  const cards = result?.status === 'returned'
+  const returnAt = practiceReturnAt(id, result?.createdAt ?? practice.startedAt, exploreId)
+  const clock = useReturnClock(result, returnAt)
+  const returnedToSnowhouse = hasReturnedToSnowhouse(result, returnAt, clock)
+  const pacingNotice = returnPacingNotice(currentReturnPacing())
+  const cards = returnedToSnowhouse
     ? (result.cards?.fox ?? []).filter(card => !card.demo && card.sourceUrl)
     : []
   const searching = exploreId && (!result || result.status === 'exploring')
-  const canSearch = !exploreId || result?.status === 'error' || (result?.status === 'returned' && cards.length === 0)
+  const canSearch = !exploreId || result?.status === 'error' || (returnedToSnowhouse && cards.length === 0)
 
   function start(event) {
     event.preventDefault()
@@ -83,6 +88,7 @@ export default function ChatPracticeKnowledge({ practice, onUpdate }) {
   return (
     <section className="flow-card" aria-labelledby="practice-knowledge-title">
       <h2 id="practice-knowledge-title">知乎知识卡</h2>
+      {pacingNotice && <p role="note"><small>{pacingNotice}</small></p>}
       {canSearch && (
         <form className="chat-practice-form" onSubmit={start}>
           <label htmlFor="practice-search-topic">探索主题</label>
@@ -93,7 +99,8 @@ export default function ChatPracticeKnowledge({ practice, onUpdate }) {
           </button>
         </form>
       )}
-      {searching && <p role="status">看山正在搜索知乎经验。你可以先记录实践，稍后回来查看。</p>}
+      {searching && <p role="status">看山还在外面采风。知乎资料会先收好，等这趟路走完再带回来。</p>}
+      {result?.status === 'returned' && !returnedToSnowhouse && <p role="status">看山已经找到一些经验，还在路上。大约 {practiceReturnLabel(returnAt - clock)} 后回到雪屋。</p>}
       {result?.status === 'error' && <p role="alert">{result.message || '这次探索未完成，请重试。'}</p>}
       {result?.status === 'unavailable' && <>
         <p role="status">暂时未能获取探索进度，原任务已保留。</p>
@@ -102,7 +109,7 @@ export default function ChatPracticeKnowledge({ practice, onUpdate }) {
           setRequestCount(count => count + 1)
         }}>刷新探索进度</button>
       </>}
-      {result?.status === 'returned' && cards.length === 0 && <p>没有找到相关知识卡。可以修改主题再试。</p>}
+      {returnedToSnowhouse && cards.length === 0 && <p>没有找到相关知识卡。可以修改主题再试。</p>}
       {cards.length > 0 && <>
         <p>选卡后，看山会在复盘时参考。 <CardModeLabel cardMode={result.cardMode}/></p>
         <div className="practice-knowledge-list">

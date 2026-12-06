@@ -235,9 +235,10 @@
 .wireframe .practice-knowledge-list input { accent-color: var(--hf-brand); }
 
 .wf-body-agent-start .btn, .wf-body-agent-practice .btn { min-height: 44px; }
-.wf-notice-paper{position:relative;isolation:isolate;aspect-ratio:682/577;min-height:0;display:grid;align-items:center;padding:24% 14% 20%;gap:12px}
+.wf-notice-wrap{width:76%;margin-inline:auto;container-type:inline-size}
+.wf-notice-paper{position:relative;isolation:isolate;aspect-ratio:682/577;min-height:0;display:grid;align-items:center;padding:19% 10% 16%;gap:2.5cqw}
 .wf-notice-paper>img{position:absolute;inset:0;z-index:-1;width:100%;height:100%;object-fit:contain;pointer-events:none}
-.wf-notice-paper h2{font-size:22px;line-height:30px;margin-bottom:8px}.wf-notice-paper p{font-size:14px;line-height:22px}
+.wf-notice-paper h2{font-size:6.8cqw;line-height:9cqw;margin-bottom:2cqw}.wf-notice-paper p{font-size:4.6cqw;line-height:6.8cqw}
 .wf-map-marker{position:absolute;left:64%;top:82%;width:13%;height:auto;pointer-events:none}
 .wireframe .wf-journal-cover-button{display:grid;align-content:start;text-align:left;border:0;background:transparent;padding:0;color:var(--hf-ink);border-radius:14px}
 .wf-cover{aspect-ratio:853/1222;object-fit:contain}

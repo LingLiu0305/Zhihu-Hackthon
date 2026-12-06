@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { USE_MOCK } from '../services/api.js'
 import { confirmChatPlan, listChatPracticeJournal } from '../services/conversation.js'
 import ConversationPlanCard from '../components/ConversationPlanCard.jsx'
+import ConversationAnswer from '../components/ConversationAnswer.jsx'
 import { ChatPracticeDetail, ChatPracticeStart } from '../components/ChatPractice.jsx'
 import PracticeSources from '../components/PracticeSources.jsx'
-import PlanExploration from '../components/PlanExploration.jsx'
 import PracticeCompanion from '../components/PracticeCompanion.jsx'
 import { practiceCompanion } from '../practiceCompanion.js'
 import { Button, Card, BagChoice, Composer, Field, Sheet, Tabs } from './ui.jsx'
@@ -13,6 +13,10 @@ import useConversation, { useStoredState } from './useConversation.js'
 import { useConversation as useMainConversation } from '../state/useConversation.js'
 import { adoptAdjustment, appendRecord, careIntervalMs, createPractice, emptyNotebook, finishPractice, prepareJournal, shouldShowCare } from './practice.js'
 import usePractices, { PRACTICES_USE_MOCK } from './usePractices.js'
+import { practiceExplorationStatus, practiceReturnLabel, returnedExplorationNote, returnPacingNotice, usePracticeExploration } from './practiceExploration.js'
+import { useReturnReminder } from './returnReminder.js'
+import { discussionContext } from './discussionContext.js'
+import ReturnReminder from '../components/ReturnReminder.jsx'
 import { newId } from './id.js'
 import SnowhouseScene from './SnowhouseScene.jsx'
 import { highfiAssets } from '../highfiAssets.js'
@@ -32,7 +36,8 @@ const bagTabs = ['我的背包', '看山的背包']
 const homePage = { name: 'home', key: 'home' }
 const localPracticeFields = ['planDraft', 'recordDraft', 'followDraft', 'followRecordId', 'adjustDraft', 'adjustReasonDraft', 'journalStatus', 'sharing']
 
-export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrievalError, retryRetrieval, exploreId, retrievalNote }) {
+export default function Snowhouse({ fox: legacyFox, cards: legacyCards, cardMode: legacyMode, legacy, busy,
+  retrievalError: legacyError, retryRetrieval: retryLegacy, exploreId: legacyExploreId, retrievalNote: legacyNote }) {
   const remotePractices = usePractices()
   const [localNotebook, save, storageError] = useStoredState('snowhouse-1205-practice-demo', emptyNotebook)
   const practiceLocked = remotePractices.saving || Boolean(remotePractices.retry)
@@ -88,7 +93,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
   }, [name])
   const item = notebook.practices.find(practice => practice.id === id)
   const plan = item ? { ...item, ...item.planDraft } : notebook.drafts.import
-  const scopedChat = name === 'chat' && Boolean(item)
+  const scopedChat = name === 'chat' && Boolean(item || source)
   const demoChat = scopedChat && USE_MOCK && !item?.agentLinked
   const remoteConversation = useMainConversation(openNewChat)
   const remoteStatus = remoteConversation.state.conversationStatus
@@ -124,27 +129,54 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
   const draft = notebook.drafts.import
   const adjustment = item?.adjustDraft ?? ''
   const active = notebook.practices.find(practice => shouldShowCare(practice))
+  const practiceSearch = usePracticeExploration(!PRACTICES_USE_MOCK)
+  const practiceStatus = useMemo(() => practiceExplorationStatus(practiceSearch.task, practiceSearch.result, practiceSearch.clock),
+    [practiceSearch.task, practiceSearch.result, practiceSearch.clock])
+  const showsPracticeSearch = practiceStatus && (legacyFox !== 'exploring' || practiceStatus.fox === 'exploring')
+  const fox = showsPracticeSearch ? practiceStatus.fox : legacyFox
+  const exploreId = showsPracticeSearch ? practiceStatus.exploreId : legacyExploreId
+  const retrievalNote = showsPracticeSearch ? practiceStatus.retrievalNote : legacyNote
+  const retrievalError = showsPracticeSearch ? practiceStatus.retrievalError : legacyError
+  const retryRetrieval = showsPracticeSearch ? practiceSearch.retry : retryLegacy
   const away = fox === 'exploring' && !companionHome
   useEffect(() => { if (fox !== 'exploring') setCompanionHome(false) }, [fox])
+  // Each source can finish independently while the other is still on screen.
+  const practiceCards = practiceStatus?.cards
+  const practiceMode = practiceStatus?.cardMode
+  const practiceExploreId = practiceStatus?.exploreId
   useEffect(() => {
-    if (!cards.length) return
-    const returned = cards.map(card => ({
-      exploreId,
-      ...card, id: card.id, title: card.title, summary: card.summary || card.note || card.content,
+    const returned = [
+      ...legacyCards.map(card => ({ card, id: legacyExploreId, mode: legacyMode, mock: USE_MOCK })),
+      ...(practiceCards ?? []).map(card => ({ card, id: practiceExploreId, mode: practiceMode, mock: false })),
+    ].map(({ card, id, mode, mock }) => ({
+      ...card, exploreId: id, summary: card.summary || card.note || card.content,
       url: safeSourceUrl(card.sourceUrl || card.url || card.source?.url),
-      cardMode: card.cardMode || cardMode || (card.demo === true ? 'demo' : 'source'),
-      demo: card.demo === true || USE_MOCK || cardMode === 'demo',
+      cardMode: card.cardMode || mode || (card.demo === true ? 'demo' : 'source'),
+      demo: card.demo === true || mock || mode === 'demo',
     }))
+    if (!returned.length) return
     const ids = new Set(returned.map(card => card.id))
     saveExperiences(previous => [...returned, ...previous.filter(card => !ids.has(card.id))])
-  }, [cards, cardMode, exploreId])
-  const experiences = savedExperiences.filter(card => !notebook.hidden.includes(card.id))
+  }, [legacyCards, legacyMode, legacyExploreId, practiceCards, practiceMode, practiceExploreId])
+  const experiences = savedExperiences.filter(card => !notebook.hidden.includes(card.id) &&
+    !(practiceStatus?.fox === 'exploring' && card.exploreId === practiceStatus.exploreId))
   const unread = experiences.filter(card => !notebook.seen.includes(card.id))
   const currentUnread = unread.filter(card => exploreId && card.exploreId === exploreId)
-  const noteStatus = fox === 'exploring' && companionHome ? { title: '已回家陪你，探索继续', text: '聊天与后台检索各自进行。' } : away ? { title: '看山出去采风了', text: '1–4 小时是叙事提示，并非倒计时。' }
-      : fox === 'returned' && currentUnread.length ? { title: '看山带回新收获', text: currentUnread.length + ' 条本轮经验，去背包看看吧。' }
+  const currentCards = experiences.filter(card => exploreId && card.exploreId === exploreId)
+  const cardsFound = retrievalNote?.cardsFound ?? (showsPracticeSearch ? practiceCards.length : currentCards.length)
+  const noteStatus = fox === 'exploring' && companionHome ? { title: '看山回家陪你', text: practiceStatus?.searchComplete ? `采风收获已经收好，约 ${practiceReturnLabel(practiceStatus.returnInMs)} 后再带给你。` : '采风还在外面继续，聊天与检索各自进行。' } : away ? { title: '看山出门采风了', text: showsPracticeSearch ? (practiceStatus.searchComplete ? `经验已经收好，看山还在回来的路上，预计 ${practiceReturnLabel(practiceStatus.returnInMs)} 后回到雪屋。` : '你先安心去实践，看山会在雪松林和问答树屋继续寻找经验，之后再带回雪屋。') : '1–4 小时是采风叙事时间。' }
+      : fox === 'returned' ? returnedExplorationNote(cardsFound, currentUnread.length)
         : fox === 'error' ? { title: '采风遇到问题', text: '可在看山的背包查看进度。' }
           : { title: '看山在家', text: '想到什么，都可以和我说。' }
+  const pacingNotice = returnPacingNotice()
+  if (pacingNotice && fox === 'exploring') noteStatus.text += pacingNotice
+  const returnReminder = useReturnReminder({
+    exploreId: practiceStatus?.exploreId,
+    returnAt: practiceStatus?.returnAt,
+    status: practiceStatus?.retrievalNote?.status,
+    cardsFound: practiceStatus?.retrievalNote?.cardsFound ?? 0,
+    enabled: Boolean(showsPracticeSearch) && !PRACTICES_USE_MOCK,
+  })
   const fromHome = pages.at(-2)?.name === 'home'
   const scrollKey = name === 'bag' ? ['bag', bag, myTab, filter].join('-')
     : name === 'chat' ? ['chat', item?.id, source?.id].join('-')
@@ -224,15 +256,6 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     } })
   }
 
-  async function retryPlanExploration(versionId) {
-    const { conversationId, setHarness } = thread
-    try {
-      setHarness(conversationId, await confirmChatPlan(conversationId, versionId))
-    } catch (error) {
-      setToast(error.message)
-    }
-  }
-
   function openPracticeReview(practiceId) {
     if (PRACTICES_USE_MOCK) go('review', { id: practiceId })
     else go('agent-practice', { id: practiceId, prepareReview: true, finishReview: true, focusReview: true })
@@ -255,7 +278,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
   function go(next, data = {}, replace = false) {
     if (next === 'source') next = 'chat'
     if (next === 'record') setRecordSaved(false)
-    if (next === 'chat') setIncludeContext(false)
+    if (next === 'chat') setIncludeContext(Boolean(data?.source || data?.id))
     remember()
     setToast('')
     setSheet(null)
@@ -390,10 +413,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     go(next, { source: card })
   }
   function chat(context = {}) { go('chat', context) }
-  const context = [
-    item && ['当前实践：' + item.title, '当前做法：' + item.action, item.records.at(-1)?.text && '最近反馈：' + item.records.at(-1).text].filter(Boolean).join('\n'),
-    source && ['讨论来源：' + source.title, source.summary && '经验摘要：' + source.summary, source.url && '原文链接：' + source.url].filter(Boolean).join('\n'),
-  ].filter(Boolean).join('\n')
+  const context = discussionContext(item, source)
   const questions = notebook.questions.filter(question => !question.archived)
   const lastUser = thread.messages.findLast(message => message.role === 'user')
   const questionText = lastUser ? displayMessage(lastUser.content, scopedChat) : ''
@@ -448,11 +468,11 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
       actions = composer
       break
     case 'notice':
-      contents = <><div className="wf-notice-paper"><img src={coreAssets['notice-paper'].src} alt=""/><div><h2>{noteStatus.title}</h2><p>{noteStatus.text}</p></div></div><div className="wf-map-wrap"><img className="wf-map" src={highfiAssets.map} alt="探索路线：雪屋出发、雪松林遇见同路人、问答树屋听不同看法、带经验回家"/>{fox === 'returned' && exploreId && <img className="wf-map-marker" src={coreAssets['map-marker'].src} alt="本轮探索已完成，回到雪屋"/>}</div><Card>
-        {fox === 'exploring' && <p>{retrievalNote?.currentTask || '正在等待后台探索状态。'}</p>}
-        {fox === 'error' && <><p role="alert">{retrievalError || '本轮采风失败。'}</p><Button onClick={retryRetrieval}>重试采风</Button></>}
-        {fox === 'returned' && <p>{currentUnread.length ? '本次经验已入包，逐条查看详情后才标为已读。' : '本次任务已完成，暂无本轮未读经验。'}</p>}
-        {experiences.length > 0 && <Button primary onClick={() => enterBag(bagTabs[1], '我的问题', currentUnread.length ? exploreId : undefined)}>{currentUnread.length ? '查看本次收获' : '查看历史收获'}</Button>}</Card></>
+      contents = <><div className="wf-notice-wrap"><div className="wf-notice-paper"><img src={coreAssets['notice-paper'].src} alt=""/><div><h2>{noteStatus.title}</h2><p>{noteStatus.text}</p></div></div></div><div className="wf-map-wrap"><img className="wf-map" src={highfiAssets.map} alt="探索路线：雪屋出发、雪松林遇见同路人、问答树屋听不同看法、带经验回家"/>{fox === 'returned' && exploreId && <img className="wf-map-marker" src={coreAssets['map-marker'].src} alt="本轮探索已完成，回到雪屋"/>}</div><Card>
+        {fox === 'exploring' && (!showsPracticeSearch || !practiceStatus.searchComplete) && <p>{retrievalNote?.currentTask || '正在等待后台探索状态。'}</p>}
+        {fox === 'error' && <><p role="alert">{retrievalError || '本轮采风失败。'}</p><Button onClick={retryRetrieval} disabled={showsPracticeSearch && practiceSearch.retrying}>重试采风</Button></>}
+        {fox === 'returned' && currentUnread.length > 0 && <p>本次经验已入包，逐条查看详情后才标为已读。</p>}
+        {experiences.length > 0 && <Button primary onClick={() => enterBag(bagTabs[1], '我的问题', currentCards.length ? exploreId : undefined)}>{currentCards.length ? '查看本次收获' : '查看历史收获'}</Button>}</Card></>
       break
     case 'bags':
       contents = <><BagChoice title="我的背包" detail="我的问题与实践" image={highfiAssets.backpack} onClick={() => enterBag(bagTabs[0])}/>
@@ -492,22 +512,16 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
           const currentPlan = message.planVersion && thread.harness?.phase === 'PLAN_REVIEW' &&
             thread.harness.version?.versionId === message.planVersion.versionId
           return <article key={message.messageId} id={'wf-message-' + message.messageId} className={'wf-bubble ' + (message.role === 'user' ? 'from-user' : '') + (message.plan ? ' wf-plan-bubble' : '')}>
-          {message.content && <div>{message.role === 'user' ? displayMessage(message.content, scopedChat) : message.content}</div>}
+          {message.role === 'user'
+            ? message.content && <div>{displayMessage(message.content, scopedChat)}</div>
+            : <ConversationAnswer content={message.content} sources={message.sources}/> }
           {message.plan && <ConversationPlanCard plan={message.plan} version={message.planVersion}
             confirmed={thread.harness?.confirmedVersionId === message.planVersion?.versionId}
             busy={planConfirming || thread.sending || Boolean(thread.pending)}
             onStart={!PRACTICES_USE_MOCK && thread.conversationId && (!message.planVersion || currentPlan) ? () => startPlan(message) : undefined}
             onRevise={currentPlan ? () => promptPlanReply('我想一起改改这份计划') : undefined}/>}
-          {message.sources?.length > 0 && <details className="message-sources">
-            <summary>知乎来源（{message.sources.length}）</summary>
-            <ul>{message.sources.map(source => <li key={source.sourceId}><a href={source.url}
-              target="_blank" rel="noopener noreferrer">{source.title}</a></li>)}</ul>
-          </details>}
           </article>
         })}
-        {thread.harness?.phase === 'PRACTICING' && thread.harness.exploration && <PlanExploration
-          key={thread.harness.exploration.exploreId || thread.harness.exploration.versionId}
-          {...thread.harness.exploration} retry={() => retryPlanExploration(thread.harness.exploration.versionId)}/>}
         {thread.harness?.phase === 'PROPOSAL' && !thread.pending && !thread.sending && <div className="wf-actions">
           <Button onClick={() => promptPlanReply('一起制定')}>一起制定计划</Button>
           <Button onClick={() => promptPlanReply('先聊聊')}>先聊聊</Button>
@@ -621,7 +635,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
         </> : <>
           {page.batchId && <p>正在查看便签关联批次；本轮经验标为“本次”，历史经验仍保留。</p>}
           <p className="wf-muted">{away ? '看山正在采风，已带回的卡片仍可查看' : fox === 'error' ? '采风失败，已有卡片仍保留' : unread.length ? '未读经验 ' + unread.length + '。逐条查看详情后标记已读' : '暂无未读经验，零结果也可以继续聊天'}</p>
-          {fox === 'error' && <Card><p role="alert">{retrievalError || '检索失败，请查看进度并重试。'}</p><Button onClick={retryRetrieval}>重试采风</Button></Card>}
+          {fox === 'error' && <Card><p role="alert">{retrievalError || '检索失败，请查看进度并重试。'}</p><Button onClick={retryRetrieval} disabled={showsPracticeSearch && practiceSearch.retrying}>重试采风</Button></Card>}
           {[...unread, ...experiences.filter(card => notebook.seen.includes(card.id))].map(card => <Card key={card.id}><h2>{card.title}</h2>
             <small className="wf-tag">{notebook.seen.includes(card.id) ? '已读' : '未读'}{page.batchId && card.exploreId === page.batchId ? ' · 本次' : ''}{card.demo ? ' · 演示' : ''}</small>
             <p>{card.summary}</p><div className="wf-row"><Button onClick={() => see(card)}>详情与原文</Button><Button onClick={() => see(card, 'chat')}>聊聊这条经验</Button></div>
@@ -647,19 +661,31 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     case 'agent-start':
       contents = page.draft && <ChatPracticeStart draft={page.draft} onStarted={(practice, harness) => {
         if (harness) page.setHarness?.(page.draft.conversationId, harness)
+        if (practice.exploreId) {
+          setCompanionHome(false)
+          practiceSearch.track(practice)
+        }
         remotePractices.reload()
         go('agent-practice', { id: practice.id, initialPractice: practice }, true)
       }}/>
       break
     case 'agent-practice':
-      contents = <ChatPracticeDetail key={id} id={id} initialPractice={page.initialPractice} focusReview={page.focusReview}
-          prepareReview={page.prepareReview} finishReview={page.finishReview}
+      contents = <>
+        {practiceSearch.task?.practiceId === id && <Card>
+          <p role="status">{practiceStatus.fox === 'exploring' ? (practiceStatus.searchComplete ? `你去实践，看山已找到一些经验，但仍在外面采风。预计 ${practiceReturnLabel(practiceStatus.returnInMs)} 后回到雪屋。` : '你去实践，看山出门采风了。')
+            : practiceStatus.fox === 'returned' ? '看山结束这次采风了。' : '看山的采风进度暂时不可用。'}</p>
+          <Button onClick={() => go('notice')}>查看采风便签</Button>
+        </Card>}
+        <ChatPracticeDetail key={id} id={id} initialPractice={page.initialPractice} focusReview={page.focusReview}
+          prepareReview={page.prepareReview} finishReview={page.finishReview} onExploration={practiceSearch.track}
           onOpenPractice={() => { remotePractices.reload(); go('practice', { id }) }}
           onJournalSaved={entry => { remotePractices.reload(); go('agent-entry', { entry }) }}/>
+      </>
       break
     case 'agent-entry':
       if (page.entry) {
         const entry = page.entry
+        const shareTarget = notebook.practices.find(practice => practice.id === entry.practiceId)
         contents = <Card>
           <small>第 {entry.round || 1} 轮 · 仅自己可见</small><h2>{entry.goal}</h2>
           <p><strong>这次行动</strong><br/>{entry.firstAction}</p>
@@ -669,6 +695,10 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
           <p>想再试的话，可以把这一步带到下一轮，开始前也能改成自己的做法。</p>
           <PracticeSources sources={entry.sources}/>
           <Button primary onClick={() => addRound(entry)}>按这个调整再试一次</Button>
+          <Button onClick={() => {
+            if (shareTarget?.review) { go('entry', { id: entry.practiceId }); return }
+            setToast(shareTarget ? '这份实践还缺少复盘结果，无法生成公开草稿。' : '找不到对应的实践记录，无法进入分享。')
+          }}>分享这份经验</Button>
         </Card>
       }
       break
@@ -873,6 +903,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
         {sheet.action && <Button primary onClick={() => { setSheet(null); sheet.action() }}>{sheet.label || '确认'}</Button>}
       </div>
     </Sheet>}
+    <ReturnReminder notice={returnReminder.notice} onDismiss={returnReminder.dismiss} onOpen={() => go('notice')} />
   </main>
 }
 

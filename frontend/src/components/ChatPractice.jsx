@@ -43,7 +43,7 @@ export function ChatPracticeStart({ draft, onStarted }) {
         onChange={event => setFirstAction(event.target.value)} disabled={busy} />
       {error && <p role="alert">{error}</p>}
       <button type="submit" className="btn" disabled={busy || !firstAction.trim()}>
-        {busy ? '正在开始…' : '确认开始'}
+        {busy ? '正在开始…' : '确认开始实践'}
       </button>
     </form>
   )
@@ -85,7 +85,7 @@ export function ChatPracticeList({ onOpen }) {
   ))
 }
 
-export function ChatPracticeDetail({ id, initialPractice, focusReview, prepareReview, finishReview, onJournalSaved, onOpenPractice }) {
+export function ChatPracticeDetail({ id, initialPractice, focusReview, prepareReview, finishReview, onJournalSaved, onOpenPractice, onExploration }) {
   const [practice, setPractice] = useState(initialPractice)
   const [feedback, setFeedback] = useState(initialPractice?.feedback ?? '')
   const [error, setError] = useState('')
@@ -118,6 +118,7 @@ export function ChatPracticeDetail({ id, initialPractice, focusReview, prepareRe
   }, [id, initialPractice, attempt, prepareReview])
 
   function updatePractice(updated) {
+    if (updated.exploreId && updated.exploreId !== practice?.exploreId) onExploration?.(updated)
     setPractice(current => current?.feedbackRevision > updated.feedbackRevision
       ? { ...current, exploreId: updated.exploreId ?? current.exploreId }
       : updated)

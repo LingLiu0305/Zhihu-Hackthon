@@ -63,7 +63,7 @@ export async function pollStatus({ exploreId, onStep, signal, useMock = USE_MOCK
     const remaining = deadline - Date.now()
     if (remaining <= 0) throw new Error('检索等待超时，请重试')
     const data = await request(`/api/status?id=${encodeURIComponent(exploreId)}`, { signal }, { timeoutMs: Math.min(10000, remaining) }); onStep?.(data)
-    if (data.status === 'returned') return { cards: data.cards || { user: [], fox: [] }, cardsFound: data.cardsFound, cardMode: data.cardMode }
+    if (data.status === 'returned') return { cards: data.cards || { user: [], fox: [] }, cardsFound: data.cardsFound, cardMode: data.cardMode, createdAt: data.createdAt }
     if (data.status === 'error') throw new Error(data.message || '检索失败，请重试')
     await wait(Math.min(1000, Math.max(0, deadline - Date.now())), signal)
   }

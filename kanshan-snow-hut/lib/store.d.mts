@@ -58,7 +58,6 @@ export type HarnessState = {
   facts: Partial<Record<'goal' | 'constraint' | 'firstStep' | 'failedAttempt', { quote: string; messageId: string }>>
   version: PlanVersion | null
   confirmedVersionId: string | null
-  deferredFirstStep?: string
   exploration?: { versionId: string; exploreId?: string; reason?: "busy" | "sensitive" }
 }
 
@@ -70,7 +69,7 @@ export type ConversationMessage<Role extends 'user' | 'assistant'> = {
   plan?: ConversationPlan
   planVersion?: PlanVersion
   harnessAction?: string
-  sources?: { sourceId: string; title: string; url: string }[]
+  sources?: { sourceId: string; title: string; url: string; attribution?: { advice: string; quote: string } }[]
 }
 
 export type ConversationTurn = {

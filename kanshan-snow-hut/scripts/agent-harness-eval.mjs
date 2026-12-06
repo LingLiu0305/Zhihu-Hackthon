@@ -53,32 +53,40 @@ async function turn(id, input, check) {
 
 try {
   cookie = GET(new Request('http://localhost/api/conversation')).headers.get('set-cookie').split(';')[0]
+  await turn('habit-opening', '我想培养一下每天睡前能看半个小时书的习惯', result =>
+    result.debug?.retrieval === 'skipped' && !result.assistantMessage.plan &&
+    (result.assistantMessage.content.match(/[？?]/gu)?.length ?? 0) === 1 &&
+    /睡前|半个小时|半小时|30分钟/u.test(result.assistantMessage.content))
+  conversationId = undefined
+  const reading = [
+    ['reading-advice', '我现在想每天读半个小时的书 我该怎么做呢？', /半\s*(?:个\s*)?小时|(?:30|三十)\s*分钟/u],
+    ['reading-distraction', '我觉得是容易分心', /分心|走神|注意力|干扰/u],
+    ['reading-duration', '就半个小时', /半\s*(?:个\s*)?小时|(?:30|三十)\s*分钟/u],
+  ]
+  for (const [id, input, expected] of reading) {
+    await turn(id, input, result => expected.test(result.assistantMessage.content) &&
+      result.harness.confirmedVersionId === null &&
+      !/(?:想|能|可以|愿意).{0,12}(?:读|看).{0,5}(?:多久|多长)|(?:从|读)\s*(?:多久|多长)/u.test(result.assistantMessage.content))
+  }
+
   if (process.argv.includes('--cross-topic')) {
-    const phase = expected => result => result.harness.phase === expected && !result.assistantMessage.plan
-    for (const [name, opening, limit] of [
-      ['reading', '我想恢复每天阅读，但下班后只空十分钟，之前要求自己每天读一章没坚持。', '每天读两页就好。'],
-      ['study', '我想恢复备考复习，晚上有家务，连学一个小时坚持不下来。', '二十分钟以内。'],
-      ['movement', '我想养成散步的习惯，下班太累，之前逼自己每天走一万步没坚持。', '我愿意晚饭后先走五分钟。'],
+    for (const [name, opening, limit, expected] of [
+      ['study', '我想恢复备考复习，晚上有家务，连学一个小时坚持不下来。有什么办法？', '二十分钟以内。', /(?:20|二十)\s*分钟/u],
+      ['movement', '我想养成散步的习惯，下班太累，之前逼自己每天走一万步没坚持。有什么办法？', '我愿意晚饭后先走五分钟。', /(?:5|五)\s*分钟/u],
     ]) {
       conversationId = undefined
-      await turn(name + '-understand', opening, phase('DISCOVERY'))
-      await turn(name + '-propose', limit, phase('PROPOSAL'))
+      await turn(name + '-advice', opening, result => Boolean(result.assistantMessage.content))
+      await turn(name + '-limit', limit, result => expected.test(result.assistantMessage.content) &&
+        result.harness.confirmedVersionId === null)
     }
     conversationId = undefined
-    await turn('ordinary-chat', '今天碰巧听到一首很喜欢的歌，心情一下变好了。', phase('DISCOVERY'))
+    await turn('ordinary-chat', '今天碰巧听到一首很喜欢的歌，心情一下变好了。', result => !result.assistantMessage.plan)
   } else {
-    await turn('live-discovery', '我最近总是熬夜，想改变一下。', result =>
-      !result.assistantMessage.plan && result.harness.phase === 'DISCOVERY')
-    await turn('live-understand', '基本凌晨两点才睡，主要是刷手机，感觉晚上才有自己的时间。', result =>
-      !result.assistantMessage.plan && result.harness.phase === 'DISCOVERY')
-    await turn('live-failed-attempt', '我之前试过强制自己11点睡觉，但是坚持不下来。', result =>
-      !result.assistantMessage.plan && result.harness.phase === 'DISCOVERY' &&
-      /11点/.test(result.harness.facts.failedAttempt?.quote ?? ''))
-    await turn('live-proposal', '我觉得每天提前半小时睡觉应该可以接受。', result =>
-      !result.assistantMessage.plan && result.harness.phase === 'PROPOSAL')
-    const draft = await turn('live-generate', '一起制定', result => result.harness.phase === 'PLAN_REVIEW' && Boolean(result.assistantMessage.plan))
+    const draft = await turn('live-generate', '帮我把这件事写成三天的阅读计划，至少列两步。', result =>
+      result.harness.phase === 'PLAN_REVIEW' && result.harness.confirmedVersionId === null &&
+      (result.assistantMessage.plan?.sections.flatMap(section => section.steps).length ?? 0) >= 2)
     await turn('live-clarify-revision', '我想一起改改这份计划', result =>
-      !result.assistantMessage.plan && result.assistantMessage.harnessAction === 'ask_question')
+      !result.assistantMessage.plan && result.harness.version?.versionId === draft?.harness.version?.versionId)
     await turn('live-revision', '把第二步改成只用纸质书看一页。', result => {
       const before = draft?.assistantMessage.plan
       const after = result.assistantMessage.plan

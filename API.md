@@ -40,7 +40,7 @@
 
 ### 基础 Agent MVP（开关启用时）
 
-服务端配置 `KANSHAN_AGENT_ENABLED=true` 后，现有文字入口按需调用真实知乎搜索，使用会话摘要和同一匿名用户的相关记忆生成回复。原 GET/POST 请求及响应字段继续可用。`assistantMessage.sources` 是可选的数组，每项包含 `sourceId`、`title`、`url`。其 URL 由服务端按本次知乎搜索结果映射。H5 将结构化来源放在回复下方的折叠区，只显示可点击的标题。早期保存的回复正文可能带有重复的来源尾部，H5 会在读取时去除该尾部。
+服务端配置 `KANSHAN_AGENT_ENABLED=true` 后，现有文字入口按需调用真实知乎搜索，使用会话摘要和同一匿名用户的相关记忆生成回复。原 GET/POST 请求及响应字段继续可用。`assistantMessage.sources` 是可选的数组，每项包含 `sourceId`、`title`、`url`。其 URL 由服务端按本次知乎搜索结果映射。可选 `attribution: { advice, quote }` 将正文中的建议与该搜索摘要内的原话关联，服务端逐字核对两个片段。没有通过校验时只保留真实来源链接。H5 在对应建议的段落下显示可点击的知乎标题；通过校验的摘要片段可展开查看。旧记录的来源标题显示在回复末尾。早期保存的回复正文可能带有重复的来源尾部，H5 会在读取时去除该尾部。
 
 当 Agent 生成可执行计划时，`assistantMessage.plan` 包含标题、用时、分组步骤和可选追问，随聊天持久化。正文提供简短导语。普通聊天继续使用 `content`，无需读取计划字段。旧版特定的 Markdown 计划列表在 H5 恢复时会转为卡片。
 
@@ -120,13 +120,14 @@ SQLite v10 通过实际表名兼容两个旧 v4 分支，保留已有记录，�
 
 ### 3. `GET /api/status?id={exploreId}` — 获取本轮状态
 
-正常完成时（包括零结果）必须返回 `status: "returned"`；上游失败返回 `status: "error"`，并提供可展示的 `message`。前端在 `returned` 或 `error` 后停止轮询，`error` 时允许用户重试。前端轮询超时明确显示超时，不得当作成功；新一轮探索、离开应用页面或应用卸载时取消旧轮询，单独关闭屋内浮层不取消轮询。
+正常完成时（包括零结果）必须返回 `status: "returned"`；响应可包含探索任务的 `createdAt`（Unix 毫秒），供 H5 跨刷新计算陪伴叙事归来时间；上游失败返回 `status: "error"`，并提供可展示的 `message`。前端在 `returned` 或 `error` 后停止轮询，`error` 时允许用户重试。前端轮询超时明确显示超时，不得当作成功；新一轮探索、离开应用页面或应用卸载时取消旧轮询，单独关闭屋内浮层不取消轮询。
 
 `data` 字段：
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `status` | string | `exploring` / `returned` / `error`（兼容状态可含 `idle`） |
+| `createdAt` | number | 探索任务创建时间，Unix 毫秒；用于跨刷新恢复陪伴叙事归来时间 |
 | `location` | string | 当前探索位置，可为空 |
 | `currentTask` | string | 当前任务描述 |
 | `cardsFound` | number | 本轮真实检索卡片数，不含演示卡 |
@@ -277,9 +278,9 @@ HTTP 错误或统一包 `ok: false` 时前端显示 `error.message`；错误码�
 
 ## Agent Harness V0.1
 
-Agent 开关启用时，已创建会话的聊天 GET/POST 成功响应可包含 `harness`，含 `phase`、`revision`、`facts`、`version`、`confirmedVersionId`。阶段包括 `DISCOVERY`、`PROPOSAL`、`PLAN_REVIEW`、`PRACTICING`。`facts` 保存可从用户消息逐字核实的证据及消息 ID。客户端按服务端阶段渲染操作。
+Agent 开关启用时，已创建会话的聊天 GET/POST 成功响应可包含 `harness`，含 `phase`、`revision`、`facts`、`version`、`confirmedVersionId`。阶段包括 `DISCOVERY`、`PROPOSAL`、`PLAN_REVIEW`、`PRACTICING`。`facts` 保存可从用户消息逐字核实的证据及消息 ID。阶段用于恢复计划和展示操作。模型根据对话判断何时直接建议、追问、邀请或生成计划草案。
 
-- 用户同意邀请或明确要求直接出计划时，助手消息可包含原有 `plan` 和新增的 `planVersion`。其字段为 `planId`、`versionId`、`number`、`parentVersionId`、`sourceMessageId`。V1 的消息 ID 即计划 ID，各版本的消息 ID 即版本 ID。改版追加新消息，保留旧版本。
+- 模型给出计划草案时，助手消息可包含 `plan` 和 `planVersion`。草案随会话保存，确认计划和开始实践使用各自的用户操作。其字段为 `planId`、`versionId`、`number`、`parentVersionId`、`sourceMessageId`。V1 的消息 ID 即计划 ID，各版本的消息 ID 即版本 ID。改版追加新消息，保留旧版本。
 - `POST /api/conversation/practice` 支持 `{"action":"confirm_plan","conversationId":"…","versionId":"…"}`，返回当前 `harness`。确认只接受当前版本，可重复调用。
 - 确认后，向同一路径提交 `{"conversationId":"…","versionId":"…","firstAction":"…"}` 创建实践。重复开始返回同一实践。版本过期或尚未确认返回 `409 PLAN_VERSION_CONFLICT`，他人版本返回 404。既有客户端使用 `messageId` 提交开始时，当前受控计划的确认和创建同一事务提交；旧会话兼容路径继续可用。
 - SQLite v11 仅新增 `agent_harness`。原聊天、实践、探索、手账继续使用原表。旧会话读取默认初始阶段，历史计划仍按原契约读取。
@@ -288,5 +289,24 @@ Agent 开关启用时，已创建会话的聊天 GET/POST 成功响应可包含 
 ### 高保真采风和实践复盘
 
 - 确认计划只保存版本。确认开始实践后，`harness.exploration` 记录计划版本及 `exploreId`，并关联到同一实践。重复开始复用原任务。达到会话上限时返回 `reason: "busy"`，实践仍正常创建，用户可以稍后重试采风。
+- 2026-12-06 的陪伴节奏修订将后台检索完成与雪屋叙事归来拆开：真实知乎卡片在前端暂存，按 `exploreId` 稳定计算 1–4 小时的归来时间；归来前雪屋、便签、背包和实践知识卡页不展示本轮收获。API 状态仍反映实际检索完成情况。归来时间计算、门控判断与计时心跳统一收敛到 `frontend/src/wireframe/practiceExploration.js`，前端 51 项测试（含归来门控 9 条边界）与 `vite build` 已通过。仅开发环境可加 `?devTools=1&returnPacing=fast|now` 压缩等待以便验收，页面会显式标注加速状态；正式默认 1–4 小时不变。改动仍未提交。
 - `POST /api/conversation/practice` 接收 `{"action":"prepare_review","id":"…"}`，让已有服务端实践进入真实复盘页面，沿用原实践 ID 和反馈。
 - `PUT /api/conversation/practice/review` 可加 `"finish": true`。事务内同时保存私人手账和结束实践，重复提交同一确认可恢复原结果。原先仅保存手账的调用仍可继续使用。
+
+### 前端输入与归来提醒（2026-12-06 新增）
+
+- 聊天输入新增可选语音识别：使用浏览器 `SpeechRecognition` / `webkitSpeechRecognition`，`lang=zh-CN`，识别结果合并进现有草稿而不是覆盖。不支持的浏览器隐藏麦克风按钮，文字输入链路不变；权限拒绝、无语音、网络失败、设备缺失均给出可操作提示。纯函数与错误映射位于 `frontend/src/services/speechInput.js`，生命周期在 `frontend/src/wireframe/useSpeechInput.js`。麦克风权限与中文识别效果需真机浏览器验收，尚未在浏览器中实测。
+- 归来提醒为页内定时提示：仅在后台 `status: returned` 且到达故事归来时间时触发，按 `exploreId` 在本浏览器去重，跨刷新不重复；用户已授权时可附带一条浏览器系统通知，不主动索取权限，也没有外部推送服务。逻辑见 `frontend/src/wireframe/returnReminder.js`。
+
+## 未实现与受限模块（能力边界）
+
+以下能力不在当前交付范围内，不得把本地演示描述成已上线服务：
+
+| 模块 | 当前状态 | 接入前置条件 |
+|---|---|---|
+| 知乎 OAuth / 正式账号 | 未实现。现有匿名 HttpOnly Cookie（30 天）仅做会话隔离，不等同于账号或知乎授权。 | 知乎开放平台应用 client_id/secret、备案回调域名、授权码 + `state` 防 CSRF、token 加密存储与刷新、会话绑定与退出。凭据只能放服务端本地环境，不得进 Git 或下发给浏览器。 |
+| 自动发布到知乎 | 未实现。现有「公开经验帖预览」只做本地草稿、复制到剪贴板与打开知乎创作页，并明确标注「发布未确认 / 自报未核验」。 | 用户 OAuth 授权 + 知乎内容发布 API 权限；发布结果须以接口回执为准，不能由前端自报推断成功。 |
+| 生产部署与线上监控 | 未完成。本机 `vite` + `next dev` 预览不代表部署或持久化。 | 独立部署与反向代理、持久化 SQLite 卷、`/api/health` 之外的指标/日志/告警、备份与回滚。 |
+| 全量浏览器验收 | 未完成。 | 多 viewport、麦克风权限、通知授权、归来加速开关与实际等待、异常链路、不同匿名会话隔离的实机验收。 |
+
+部署前可运行 `npm run check:config`（`kanshan-snow-hut/scripts/check-config.mjs`）自检必需环境变量、占位值、`KANSHAN_DB_PATH` 绝对路径与目录可写性；脚本只报告是否就绪，不打印任何凭据值，自检通过也不代表已部署或已上线。`--strict` 可用于 CI 门禁。
