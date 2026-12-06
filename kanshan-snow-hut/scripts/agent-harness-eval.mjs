@@ -53,8 +53,14 @@ async function turn(id, input, check) {
 
 try {
   cookie = GET(new Request('http://localhost/api/conversation')).headers.get('set-cookie').split(';')[0]
-  await turn('live-discovery', '我想戒掉熬夜。', result => !result.assistantMessage.plan && result.harness.phase === 'DISCOVERY')
-  await turn('live-proposal', '我想晚上十二点前睡。白天很忙，只有躺下后刷半小时手机才觉得有自己的时间。我愿意先把手机放远一点。', result =>
+  await turn('live-discovery', '我最近总是熬夜，想改变一下。', result =>
+    !result.assistantMessage.plan && result.harness.phase === 'DISCOVERY')
+  await turn('live-understand', '基本凌晨两点才睡，主要是刷手机，感觉晚上才有自己的时间。', result =>
+    !result.assistantMessage.plan && result.harness.phase === 'DISCOVERY')
+  await turn('live-failed-attempt', '我之前试过强制自己11点睡觉，但是坚持不下来。', result =>
+    !result.assistantMessage.plan && result.harness.phase === 'DISCOVERY' &&
+    /11点/.test(result.harness.facts.failedAttempt?.quote ?? ''))
+  await turn('live-proposal', '我觉得每天提前半小时睡觉应该可以接受。', result =>
     !result.assistantMessage.plan && result.harness.phase === 'PROPOSAL')
   const draft = await turn('live-generate', '一起制定', result => result.harness.phase === 'PLAN_REVIEW' && Boolean(result.assistantMessage.plan))
   await turn('live-clarify-revision', '我想一起改改这份计划', result =>

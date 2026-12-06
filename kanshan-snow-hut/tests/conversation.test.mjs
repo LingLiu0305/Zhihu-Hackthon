@@ -697,10 +697,10 @@ test('E02–E08/E11/E12 proposal, revision, confirmation, restart, and practice 
   const cases = [
     { input: '帮我做一个三晚阅读计划', action: 'generate_plan', plan: base, phase: 'PLAN_REVIEW', track: 'direct' },
     { input: '我想晚上读书', action: 'ask_question', facts: [{ kind: 'goal', quote: '想晚上读书' }], phase: 'DISCOVERY' },
-    { input: '晚上只有十分钟', action: 'propose_plan', facts: [{ kind: 'constraint', quote: '只有十分钟' }], phase: 'PROPOSAL' },
+    { input: '晚上只有十分钟，我愿意先读两页', action: 'propose_plan', facts: [{ kind: 'constraint', quote: '只有十分钟' }, { kind: 'firstStep', quote: '我愿意先读两页' }], phase: 'PROPOSAL' },
     { input: '不用了，先聊聊', action: 'reply', phase: 'DISCOVERY' },
-    { input: '我想晚上读书，但只有十分钟', action: 'propose_plan', facts: [
-      { kind: 'goal', quote: '想晚上读书' }, { kind: 'constraint', quote: '只有十分钟' },
+    { input: '我想晚上读书，但只有十分钟，我愿意先读一页', action: 'propose_plan', facts: [
+      { kind: 'goal', quote: '想晚上读书' }, { kind: 'constraint', quote: '只有十分钟' }, { kind: 'firstStep', quote: '我愿意先读一页' },
     ], phase: 'PROPOSAL' },
     { input: '一起制定', action: 'generate_plan', plan: base, phase: 'PLAN_REVIEW' },
     { input: '我想一起改改这份计划', action: 'ask_question', phase: 'PLAN_REVIEW' },
@@ -742,7 +742,7 @@ test('E02–E08/E11/E12 proposal, revision, confirmation, restart, and practice 
         base.sections[0].steps[0], changed.sections[0].steps[1], base.sections[0].steps[2],
       ])
     }
-    if (item.input.includes('不用了')) assert.deepEqual(result.harness.facts, {})
+    if (item.input.includes('不用了')) assert.equal(result.harness.facts.constraint.quote, '只有十分钟')
   }
   assert.equal(v1.number, 1)
   assert.equal(v2.number, 2)
@@ -839,4 +839,59 @@ test('a native practice closes through AI review on the same shared record', asy
   assert.equal(shared.status, 'ended')
   assert.equal(shared.agentJournalSaved, true)
   assert.deepEqual((await data(await review.PUT(req(draft, 'PUT')))).entry, saved.entry)
+})
+
+test('the defer-plan button commits DISCOVERY even when the model is unavailable', async t => {
+  process.env.KANSHAN_AGENT_ENABLED = 'true'
+  t.after(() => delete process.env.KANSHAN_AGENT_ENABLED)
+  const cookie = await sessionCookie()
+  let unavailable = false
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    if (unavailable) throw new DOMException('upstream deadline', 'TimeoutError')
+    const { messages } = JSON.parse(options.body)
+    if (messages[0].content.includes('检索决策')) return modelReply('{"query":null,"memoryNumbers":[]}')
+    if (messages[0].content.includes('提取长期记忆')) return modelReply('{"memories":[]}')
+    return modelReply(JSON.stringify({ answer: '要一起做个计划吗？', sourceNumbers: [], action: 'propose_plan', plan: null,
+      facts: [{ kind: 'goal', quote: '想早点睡' }, { kind: 'constraint', quote: '晚上只有十分钟空闲' }, { kind: 'firstStep', quote: '我愿意先提前十分钟睡' }] }))
+  })
+  const proposal = await data(await handlers.POST(request({ requestId: 'defer-seed', content: '我想早点睡，晚上只有十分钟空闲。我愿意先提前十分钟睡。' }, { cookie })))
+  assert.equal(proposal.harness.phase, 'PROPOSAL')
+  const count = fetch.mock.callCount()
+  unavailable = true
+  const defer = { requestId: 'defer-fast-path', conversationId: proposal.conversationId, content: '先聊聊' }
+  const declined = await data(await handlers.POST(request(defer, { cookie })))
+  assert.equal(declined.harness.phase, 'DISCOVERY')
+  assert.equal(declined.assistantMessage.plan, undefined)
+  assert.equal(fetch.mock.callCount(), count)
+  assert.deepEqual(await data(await handlers.POST(request(defer, { cookie }))), declined)
+})
+
+test('four-turn sleep acceptance sequence waits for an accepted adjustment before inviting', async t => {
+  process.env.KANSHAN_AGENT_ENABLED = 'true'
+  t.after(() => delete process.env.KANSHAN_AGENT_ENABLED)
+  const cookie = await sessionCookie()
+  const turns = [
+    ['我最近总是熬夜，想改变一下。', 'ask_question', '你通常是因为什么事熬夜的？', [{ kind: 'goal', quote: '我最近总是熬夜，想改变一下' }]],
+    ['基本凌晨两点才睡，主要是刷手机，感觉晚上才有自己的时间。', 'propose_plan', '要不要做计划？', [{ kind: 'constraint', quote: '感觉晚上才有自己的时间' }, { kind: 'firstStep', quote: '基本凌晨两点才睡' }]],
+    ['我之前试过强制自己11点睡觉，但是坚持不下来。', 'ask_question', '一下提前三小时确实难。你觉得先提前多少比较能接受？', [{ kind: 'failedAttempt', quote: '试过强制自己11点睡觉，但是坚持不下来' }]],
+    ['我觉得每天提前半小时睡觉应该可以接受。', 'reply', '可以从凌晨一点半开始，留一点自己的时间。', [{ kind: 'firstStep', quote: '每天提前半小时睡觉应该可以接受' }]],
+  ]
+  let turn
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { messages } = JSON.parse(options.body)
+    if (messages[0].content.includes('检索决策')) return modelReply('{"query":null,"memoryNumbers":[]}')
+    if (messages[0].content.includes('提取长期记忆')) return modelReply('{"memories":[]}')
+    return modelReply(JSON.stringify({ answer: turn[2], action: turn[1], facts: turn[3], sourceNumbers: [], plan: null }))
+  })
+  let conversationId
+  for (const [index, value] of turns.entries()) {
+    turn = value
+    const result = await data(await handlers.POST(request({ requestId: 'sleep-accept-' + index, conversationId, content: turn[0] }, { cookie })))
+    conversationId = result.conversationId
+    assert.equal(result.harness.phase, index === 3 ? 'PROPOSAL' : 'DISCOVERY')
+    assert.equal(result.assistantMessage.plan, undefined)
+    if (index === 1) assert.match(result.assistantMessage.content, /接受|调整幅度/)
+    if (index >= 2) assert.match(result.harness.facts.failedAttempt.quote, /11点/)
+    if (index === 3) assert.match(result.assistantMessage.content, /一起.*计划/)
+  }
 })

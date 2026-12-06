@@ -55,9 +55,10 @@ export type PlanVersion = {
 export type HarnessState = {
   phase: 'DISCOVERY' | 'PROPOSAL' | 'PLAN_REVIEW' | 'PRACTICING'
   revision: number
-  facts: Partial<Record<'goal' | 'constraint' | 'firstStep', { quote: string; messageId: string }>>
+  facts: Partial<Record<'goal' | 'constraint' | 'firstStep' | 'failedAttempt', { quote: string; messageId: string }>>
   version: PlanVersion | null
   confirmedVersionId: string | null
+  deferredFirstStep?: string
   exploration?: { versionId: string; exploreId?: string; reason?: "busy" | "sensitive" }
 }
 

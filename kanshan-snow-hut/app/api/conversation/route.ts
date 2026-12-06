@@ -96,7 +96,8 @@ async function sendMessage(request: Request, sessionId: string) {
     const harness = (conversationId && store.getHarness(sessionId, conversationId)) || initialHarness;
     const currentPlan = conversationId && harness.version
       ? store.getPlanVersion(sessionId, conversationId, harness.version.versionId)?.plan : undefined;
-    const agent = agentEnabled
+    const deferPlan = agentEnabled && harness.phase === "PROPOSAL" && content === "先聊聊";
+    const agent = agentEnabled && !deferPlan
       ? await runAgent({
         context: context.slice(-10), content,
         memories, harness, currentPlan,
@@ -104,13 +105,23 @@ async function sendMessage(request: Request, sessionId: string) {
       }, signal)
       : null;
     const assistantMessageId = randomUUID();
-    const decision = agent && decideTurn({
+    const decision = agent || deferPlan ? decideTurn({
       state: harness, content, userMessageId: userMessage.messageId, versionId: assistantMessageId,
-      action: agent.action, suggestedFacts: agent.suggestedFacts, plan: agent.plan, currentPlan,
-    });
-    const answer = decision?.blocked
-      ? "计划未更新。你可以继续聊天或明确说明想要的调整。"
+      action: agent?.action ?? "reply", suggestedFacts: agent?.suggestedFacts ?? [], plan: agent?.plan, currentPlan,
+    }) : undefined;
+    let answer = deferPlan ? "好，我们先聊聊。"
       : agent?.answer ?? await requestZhidaContent([conversationPrompt, ...context, { role: "user", content }]);
+    if (decision?.blocked === "PROPOSAL_NOT_ALLOWED") {
+      answer = decision.state.facts.constraint
+        ? "你觉得从多大的调整开始，会比较容易接受？"
+        : "平时最容易卡在哪儿？";
+    } else if (decision?.blocked === "USER_DECLINED") {
+      answer = "好，我们先聊聊。";
+    } else if (decision?.blocked) {
+      answer = "计划未更新。你可以继续聊天或明确说明想要的调整。";
+    } else if (decision?.actual === "propose_plan" && agent?.action !== "propose_plan") {
+      answer += "\n\n要不要一起定一个这几天可以试的小计划？";
+    }
     const saved = store.appendConversationTurn({
       sessionId,
       agent: agentEnabled,
@@ -125,7 +136,7 @@ async function sendMessage(request: Request, sessionId: string) {
           messageId: assistantMessageId,
           role: "assistant",
           content: answer.trim(),
-          ...(agent ? { sources: decision?.blocked ? [] : agent.sources, harnessAction: decision?.actual } : {}),
+          ...(decision ? { sources: decision.blocked ? [] : agent?.sources ?? [], harnessAction: decision.actual } : {}),
           ...(decision?.plan && decision.state.version ? { plan: decision.plan, planVersion: decision.state.version } : {}),
           createdAt: new Date().toISOString(),
         },

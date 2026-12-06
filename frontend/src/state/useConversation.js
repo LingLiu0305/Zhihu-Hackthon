@@ -250,8 +250,8 @@ export function useConversation() {
     dispatch({ type: 'new-chat' })
   }, [])
 
-  const send = useCallback(async (content = state.conversation.draft, retry = false) => {
-    const text = retry ? state.conversationStatus.pendingMessage?.content : content.trim()
+  const send = useCallback(async (content, retry = false) => {
+    const text = retry ? state.conversationStatus.pendingMessage?.content : (content ?? state.conversation.draft).trim()
     if (!text || sending.current || ['loading', 'confirming'].includes(state.conversationStatus.status)) return
     if (state.conversationStatus.status === 'restore_error') return
     if (state.conversationStatus.status === 'idle') {
@@ -260,8 +260,8 @@ export function useConversation() {
     }
     const previous = state.conversationStatus.pendingMessage
     const usePrevious = retry && !!previous
-    const draftSnapshot = previous?.draftSnapshot ?? state.conversation.draft
-    const draftRevision = previous?.draftRevision ?? state.conversation.draftRevision
+    const draftSnapshot = content === undefined ? state.conversation.draft : null
+    const draftRevision = state.conversation.draftRevision
     const request = usePrevious && previous ? previous : {
       requestId: makeId(), content: text, conversationId: state.conversation.conversationId || undefined,
       optimisticId: 'local-' + makeId(), draftSnapshot, draftRevision, replaceMessageId: previous?.optimisticId || null,

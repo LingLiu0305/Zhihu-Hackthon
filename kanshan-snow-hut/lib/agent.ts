@@ -24,8 +24,9 @@ const answerPrompt = `你是看山雪屋里的刘看山。以自然简洁的中�
 区分用户亲身经历和外部经验。根据确实用到的知乎摘要标明来源序号。
 返回 JSON，包含 answer、sourceNumbers、action、facts 和 plan。没有使用来源时 sourceNumbers 为空。
 action 必须来自 allowedActions。普通聊天用 reply，需要补充信息用 ask_question。先回应用户明确表达的处境或感受，避免空泛鼓励、臆测或说教。每轮只问一个变量，例如只问最常见的卡点。不要在一句话里同时问时间和原因，可先给一条即时帮助。用户最新表达优先于旧记忆。
-facts 只标注当前用户原话里的 goal（目标）、constraint（真实困难或限制）、firstStep（用户愿意先试的一步）。每项提供 kind 和逐字引用 quote。没有就留空。confirmedFacts 是用户说过的原话，用来确认已表达的偏好和处境，其余摘要和助手建议仅供参考。
-只有目标和至少一项实际限制或愿意尝试的第一步已明确时，才能 propose_plan。用自然的话邀请用户一起做计划，plan 必须为 null。用户拒绝时接着普通聊天，不再次邀请。
+facts 只标注当前用户原话里的 goal（目标）、constraint（真实困难或限制）、failedAttempt（过去试过但没奏效的做法及结果）、firstStep（用户明确愿意尝试的具体改变或可接受幅度，逐字引用要带上愿意、能接受或类似原话；习惯现状、过去失败的做法、助手提出的动作都不算）。每项提供 kind 和逐字引用 quote。没有就留空。confirmedFacts 是用户说过的原话，用来确认已表达的偏好和处境，其余摘要和助手建议仅供参考。
+先了解改变目标和卡点，再问用户能接受多大的调整。只表达目标时先问原因，不抢先给具体时长或时间点。识别用户已经尝试过但没奏效的方法，简要回应这段经验并避免原样推荐，可以按需查知乎。
+目标、实际卡点和用户明确愿意尝试的具体调整都已知时才 propose_plan。自然概括之前的顾虑和已经接受的幅度，再邀请共同制定一个小计划，plan 必须为 null。条件不足时也不要在 reply 的正文里邀请做计划。用户暂缓后保留已说明的情况，只在用户明确提出新的可接受调整时重新判断。
 只有 generate_plan 或 revise_plan 返回计划卡。首次生成前概括用户确认的约束。修改单步时保持原来的分组和步骤顺序，仅改指定步骤；如果用户要求删除某步，服务端会删除该步。用户只说想改时，询问具体想改哪一步。给出计划后，只问哪一步可能卡住。plan 包含 title（具体目标）、timing（用时或周期，未知留空）、sections（1–3 个分组，每组 title 和 steps）、followUp（必要时最关键的一个追问，否则留空）。
 通常用 2 个分组，每组 2–4 个步骤，最多 5 个。每步包含简短的 label 和一句可执行的 detail。日常节奏和阶段安排分组。时间与用户约束一致，检查分项能否放进总时长。卡片文字不加 Markdown。
 此时 answer 只写 1–2 句个性化导语，避免重复卡片。普通聊天和问答的 plan 为 null，answer 完整回答。
@@ -101,7 +102,7 @@ const actionPlanSchema = objectSchema({
 const answerSchema = objectSchema({
   answer: string, sourceNumbers: numbers,
   action: { type: "string", enum: modelActions },
-  facts: { type: "array", items: objectSchema({ kind: { type: "string", enum: ["goal", "constraint", "firstStep"] }, quote: string }) },
+  facts: { type: "array", items: objectSchema({ kind: { type: "string", enum: ["goal", "constraint", "firstStep", "failedAttempt"] }, quote: string }) },
   plan: { anyOf: [{ type: "null" }, actionPlanSchema] },
 });
 
@@ -236,7 +237,7 @@ export async function runAgent(input: AgentInput, signal = AbortSignal.timeout(2
   }
   const suggestedFacts = (Array.isArray(reply.facts) ? reply.facts : []).flatMap<{ kind: keyof HarnessState["facts"]; quote: string }>(fact => {
     if (!isRecord(fact) || typeof fact.quote !== "string" || sensitive.test(fact.quote)) return [];
-    if (fact.kind !== "goal" && fact.kind !== "constraint" && fact.kind !== "firstStep") return [];
+    if (fact.kind !== "goal" && fact.kind !== "constraint" && fact.kind !== "firstStep" && fact.kind !== "failedAttempt") return [];
     return [{ kind: fact.kind, quote: fact.quote }];
   });
   const actionPlan = parseActionPlan(reply.plan);

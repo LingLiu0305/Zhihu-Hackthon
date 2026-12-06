@@ -100,7 +100,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     status: remoteStatus.status,
     errorCode: remoteStatus.errorCode,
     missing: remoteStatus.errorCode === 'CONVERSATION_NOT_FOUND',
-    send: (_context, retry = Boolean(remotePending), text) => remoteConversation.send(text, retry),
+    send: (_context, retry = false, text) => remoteConversation.send(text, retry),
     reload: () => remoteConversation.openConversation(true),
     startNew: remoteConversation.newConversation,
     readScrollTop: remoteConversation.state.conversation.readScrollTop,
@@ -392,7 +392,13 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     && !notebook.questions.some(question => question.text === questionText.trim()))
   const recordablePractices = notebook.practices.filter(practice => ['active', 'paused'].includes(practice.status))
   const sourceKey = source?.id || source?.url
+  const replacingFailedMessage = thread.status === 'send_error' && thread.pending && thread.input.trim() &&
+    thread.input.trim() !== (thread.pending.displayContent || thread.pending.content).trim() &&
+    !thread.missing && thread.errorCode !== 'REQUEST_CONFLICT'
+  const canSendDraft = thread.ready && !thread.sending && Boolean(thread.input.trim()) &&
+    (!thread.pending || replacingFailedMessage)
   function sendMessage() {
+    if (!canSendDraft) return
     if (fox === 'exploring') setCompanionHome(true)
     thread.send(scopedChat && includeContext ? context : '')
   }
@@ -400,17 +406,17 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     if (name !== 'chat' || !sendFromHome.current) return
     if (!thread.ready && !thread.error) return
     sendFromHome.current = false
-    if (thread.ready && !thread.pending) sendMessage()
+    if (canSendDraft) sendMessage()
   }, [name, thread.ready, thread.error])
 
   const composer = <Composer key={name} value={thread.input} write={thread.write}
     open={name === 'home' ? () => chat({ focus: true }) : undefined} autoFocus={page.focus}
     disabled={name === 'home'
       ? thread.sending || (!thread.input.trim() && !thread.pending)
-      : !thread.ready || thread.sending || Boolean(thread.pending) || !thread.input.trim()}
+      : !canSendDraft}
     send={() => {
       if (name === 'home') {
-        sendFromHome.current = Boolean(thread.input.trim() && !thread.pending)
+        sendFromHome.current = Boolean(thread.input.trim() && (!thread.pending || replacingFailedMessage))
         chat()
         return
       }
