@@ -284,3 +284,9 @@ Agent 开关启用时，已创建会话的聊天 GET/POST 成功响应可包含 
 - 确认后，向同一路径提交 `{"conversationId":"…","versionId":"…","firstAction":"…"}` 创建实践。重复开始返回同一实践。版本过期或尚未确认返回 `409 PLAN_VERSION_CONFLICT`，他人版本返回 404。既有客户端使用 `messageId` 提交开始时，当前受控计划的确认和创建同一事务提交；旧会话兼容路径继续可用。
 - SQLite v11 仅新增 `agent_harness`。原聊天、实践、探索、手账继续使用原表。旧会话读取默认初始阶段，历史计划仍按原契约读取。
 - 开发环境通过 `x-kanshan-agent-debug: 1` 查看建议行为、执行行为、阶段、版本、拦截原因、检索状态、来源 ID、记忆 ID 和模型耗时。诊断不返回原始检索词或记忆正文。
+
+### 高保真采风和实践复盘
+
+- 确认计划只保存版本。确认开始实践后，`harness.exploration` 记录计划版本及 `exploreId`，并关联到同一实践。重复开始复用原任务。达到会话上限时返回 `reason: "busy"`，实践仍正常创建，用户可以稍后重试采风。
+- `POST /api/conversation/practice` 接收 `{"action":"prepare_review","id":"…"}`，让已有服务端实践进入真实复盘页面，沿用原实践 ID 和反馈。
+- `PUT /api/conversation/practice/review` 可加 `"finish": true`。事务内同时保存私人手账和结束实践，重复提交同一确认可恢复原结果。原先仅保存手账的调用仍可继续使用。

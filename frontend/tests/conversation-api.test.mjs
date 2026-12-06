@@ -69,3 +69,24 @@ test('a harness text reply cannot be converted to an unapproved plan card', asyn
   assert.equal(converted.plan, undefined)
   assert.equal(converted.content, text)
 })
+
+test('a fragmented reply stream previews the text and returns the final authoritative message', async t => {
+  const encoder = new TextEncoder()
+  const preview = []
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    assert.equal(options.headers.Accept, 'application/x-ndjson')
+    const data = {
+      conversationId: 'stream-test', userMessage: { role: 'user' },
+      assistantMessage: { role: 'assistant', content: '第一句。第二句。' },
+    }
+    const bytes = encoder.encode(JSON.stringify({ type:'preview', text:'第一句。' }) + '\n' +
+      JSON.stringify({ type:'final', status:200, envelope:{ ok:true, data } }) + '\n')
+    return new Response(new ReadableStream({ start(controller) {
+      for (const byte of bytes) controller.enqueue(Uint8Array.of(byte))
+      controller.close()
+    } }), { headers: { 'content-type': 'application/x-ndjson' } })
+  })
+  const result = await postConversation({ requestId:'stream-test', content:'你好', onPreview:text => preview.push(text) })
+  assert.deepEqual(preview, ['第一句。'])
+  assert.equal(result.assistantMessage.content, '第一句。第二句。')
+})

@@ -39,7 +39,7 @@ export function PracticeList({ items, filter, setFilter, open }) {
   </>
 }
 
-export function PracticeDetail({ item, go, edit, openChat, footer, confirm, remove, onEdit, live }) {
+export function PracticeDetail({ item, go, edit, openReview, openChat, footer, confirm, remove, onEdit, live }) {
   const active = item.status === 'active'
   return <>
     <div className="wf-row"><small className="wf-tag">{statuses[item.status]}</small><small className="wf-tag">当前第{item.versions.length + 1}版</small></div>
@@ -65,10 +65,11 @@ export function PracticeDetail({ item, go, edit, openChat, footer, confirm, remo
     {active && <div className="wf-actions">
       <Button onClick={() => go('follow', { id: item.id })}>结合反馈调整方案</Button>
       <Button onClick={() => confirm({ title: '搁置这次实践？', text: '方案和记录会保留，可以随时继续。', action: () => edit({ status: 'paused' }) })}>搁置实践</Button>
-      <Button onClick={() => go('review', { id: item.id })}>结束实践并复盘</Button>
+      <Button onClick={openReview}>结束实践并复盘</Button>
     </div>}
-    {item.status === 'paused' && <div className="wf-actions"><Button onClick={() => go('follow', { id: item.id })}>搁置期间调整方案</Button><Button onClick={() => go('review', { id: item.id })}>结束实践并复盘</Button></div>}
-    {item.status === 'ended' && <Button onClick={() => go(item.journalStatus === 'ready' || !item.journalStatus ? 'entry' : 'done', { id: item.id })}>{item.journalStatus === 'ready' || !item.journalStatus ? '打开手帐' : '继续准备手帐'}</Button>}
+    {item.status === 'paused' && <div className="wf-actions"><Button onClick={() => go('follow', { id: item.id })}>搁置期间调整方案</Button><Button onClick={openReview}>结束实践并复盘</Button></div>}
+    {item.status === 'ended' && item.agentJournalSaved && <Button onClick={() => go('agent-practice', { id: item.id })}>打开复盘手帐</Button>}
+    {item.status === 'ended' && (!item.agentJournalSaved || item.journalStatus === 'ready') && <Button onClick={() => go(item.journalStatus === 'ready' || !item.journalStatus ? 'entry' : 'done', { id: item.id })}>{item.journalStatus === 'ready' || !item.journalStatus ? '打开手帐' : '继续准备手帐'}</Button>}
     {footer(<>
       {item.status === 'ready' && <Button primary onClick={() => edit({ status: 'active', startedAt: new Date().toISOString() })}>开始这次实践</Button>}
       {active && <Button primary onClick={() => go('record', { id: item.id })}>记录真实情况</Button>}

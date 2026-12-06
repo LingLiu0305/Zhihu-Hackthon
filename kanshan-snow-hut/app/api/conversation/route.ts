@@ -53,7 +53,7 @@ export function GET(request: Request) {
   return attachSessionHeaders(response, session);
 }
 
-async function sendMessage(request: Request, sessionId: string) {
+async function sendMessage(request: Request, sessionId: string, preview?: (text: string) => void) {
   const body = await readJson(request);
   if (!isRecord(body)) return apiFailure("BAD_REQUEST", "请求内容必须是 JSON 对象。");
 
@@ -94,23 +94,35 @@ async function sendMessage(request: Request, sessionId: string) {
     const signal = AbortSignal.timeout(27_000);
     const memories = agentEnabled ? store.listAgentMemories(sessionId, 12) : [];
     const harness = (conversationId && store.getHarness(sessionId, conversationId)) || initialHarness;
+    const previousReply = history.at(-1)?.assistantMessage.content;
     const currentPlan = conversationId && harness.version
       ? store.getPlanVersion(sessionId, conversationId, harness.version.versionId)?.plan : undefined;
-    const agent = agentEnabled
+    const deferPlan = agentEnabled && harness.phase === "PROPOSAL" && content === "先聊聊";
+    const agent = agentEnabled && !deferPlan
       ? await runAgent({
         context: context.slice(-10), content,
-        memories, harness, currentPlan,
+        memories, harness, currentPlan, previousReply,
         summary: summary?.data ?? null,
-      }, signal)
+      }, signal, preview)
       : null;
     const assistantMessageId = randomUUID();
-    const decision = agent && decideTurn({
+    const decision = agent || deferPlan ? decideTurn({
       state: harness, content, userMessageId: userMessage.messageId, versionId: assistantMessageId,
-      action: agent.action, suggestedFacts: agent.suggestedFacts, plan: agent.plan, currentPlan,
-    });
-    const answer = decision?.blocked
-      ? "计划未更新。你可以继续聊天或明确说明想要的调整。"
+      action: agent?.action ?? "reply", suggestedFacts: agent?.suggestedFacts ?? [], plan: agent?.plan, currentPlan, previousReply,
+    }) : undefined;
+    let answer = deferPlan ? "好，我们先聊聊。"
       : agent?.answer ?? await requestZhidaContent([conversationPrompt, ...context, { role: "user", content }]);
+    if (decision?.blocked === "PROPOSAL_NOT_ALLOWED") {
+      answer = agent?.discoveryReply || (decision.state.facts.constraint
+        ? "你觉得从多大的调整开始，会比较容易接受？"
+        : "平时最容易卡在哪儿？");
+    } else if (decision?.blocked === "USER_DECLINED") {
+      answer = "好，我们先聊聊。";
+    } else if (decision?.blocked) {
+      answer = "计划未更新。你可以继续聊天或明确说明想要的调整。";
+    } else if (decision?.actual === "propose_plan" && agent?.action !== "propose_plan") {
+      answer += "\n\n要不要一起定一个这几天可以试的小计划？";
+    }
     const saved = store.appendConversationTurn({
       sessionId,
       agent: agentEnabled,
@@ -125,7 +137,7 @@ async function sendMessage(request: Request, sessionId: string) {
           messageId: assistantMessageId,
           role: "assistant",
           content: answer.trim(),
-          ...(agent ? { sources: decision?.blocked ? [] : agent.sources, harnessAction: decision?.actual } : {}),
+          ...(decision ? { sources: decision.blocked ? [] : agent?.sources ?? [], harnessAction: decision.actual } : {}),
           ...(decision?.plan && decision.state.version ? { plan: decision.plan, planVersion: decision.state.version } : {}),
           createdAt: new Date().toISOString(),
         },
@@ -214,5 +226,24 @@ async function sendMessage(request: Request, sessionId: string) {
 
 export async function POST(request: Request) {
   const session = getAnonymousSession(request);
-  return attachSessionHeaders(await sendMessage(request, session.id), session);
+  if (request.headers.get("Accept") !== "application/x-ndjson") {
+    return attachSessionHeaders(await sendMessage(request, session.id), session);
+  }
+  const encoder = new TextEncoder();
+  let cancelled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const write = (event: object) => {
+        if (!cancelled) controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
+      };
+      void sendMessage(request, session.id, text => write({ type: "preview", text }))
+        .then(async response => write({ type: "final", status: response.status, envelope: await response.json() }))
+        .catch(() => write({ type: "final", status: 500, envelope: { ok: false, error: { code: "SERVER_ERROR", message: "回复中断，请重试。" } } }))
+        .finally(() => { if (!cancelled) controller.close(); });
+    },
+    cancel() { cancelled = true; },
+  });
+  return attachSessionHeaders(new Response(stream, {
+    headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "X-Accel-Buffering": "no" },
+  }), session);
 }

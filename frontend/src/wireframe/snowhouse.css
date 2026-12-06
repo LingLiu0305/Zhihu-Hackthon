@@ -125,6 +125,115 @@
 .wf-animation-controls small { color:var(--hf-muted); }
 
 .wf-bubble.wf-plan-bubble { width: 100%; max-width: 100%; }
+/* Agent surfaces inside Snowhouse share its blue-and-white control styles. */
+.wireframe .flow-card {
+  margin: 0;
+  border: 1px solid var(--hf-line);
+  border-radius: var(--hf-radius-card);
+  background: var(--hf-surface);
+  color: var(--hf-ink);
+}
+.wireframe .flow-card p { color: var(--hf-ink); }
+.wireframe .practice-companion { background: var(--hf-soft); }
+.wireframe .practice-companion blockquote { border-color: var(--hf-accent); }
+.wireframe .chat-practice-form :is(textarea, input:not([type]), input[type=text]) {
+  border-color: var(--hf-line);
+  border-radius: var(--hf-radius-button);
+  color: var(--hf-ink);
+  background: var(--hf-surface);
+}
+.wireframe :is(.flow-card, .chat-plan) .btn {
+  min-height: 48px;
+  border-radius: var(--hf-radius-button);
+  white-space: normal;
+}
+.wireframe :is(.flow-card, .chat-plan) .btn:not(:disabled) {
+  background: var(--hf-brand);
+  color: var(--hf-surface);
+}
+.wireframe :is(.flow-card, .chat-plan) .btn--ghost:not(:disabled) {
+  background: var(--hf-secondary);
+  color: var(--hf-ink);
+}
+.wireframe .chat-plan {
+  border-color: var(--hf-line);
+  border-radius: var(--hf-radius-card);
+  background: var(--hf-surface);
+  color: var(--hf-ink);
+  overflow: hidden;
+}
+.wireframe .chat-plan-header { background: var(--hf-soft); }
+.wireframe .chat-plan-timing { background: var(--hf-surface); color: var(--hf-brand); }
+.wireframe .chat-plan-section + .chat-plan-section,
+.wireframe .chat-plan-followup,
+.wireframe .practice-knowledge-list article { border-color: var(--hf-line); }
+.wireframe .chat-plan-followup { color: var(--hf-muted); }
+.wireframe .chat-plan-section h3,
+.wireframe .chat-plan-section li::marker { color: var(--hf-brand); }
+.wireframe .chat-plan-actions { display: grid; gap: var(--hf-space-xs); }
+.wf-body-agent-practice { gap: 20px; }
+.wf-practice-hero {
+  display: grid;
+  gap: 12px;
+  padding: 20px;
+  border: 1px solid #d8e5f6;
+  border-radius: 24px;
+  background: linear-gradient(105deg, #edf5ff 24%, #edf5ffed 58%, #edf5ff8c),
+    #e4effc url('/assets/highfi-1206/scene.png') right 28% / 100% auto no-repeat;
+}
+.wf-practice-hero-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.wf-practice-hero-meta .wf-tag { background: white; }
+.wireframe .wf-practice-hero h2 { font-size: 24px; line-height: 1.35; font-weight: 650; }
+.wf-practice-action { display: grid; gap: 3px; padding-top: 12px; border-top: 1px solid #c9d9ee; }
+.wireframe .wf-practice-action small { color: #3a5273; }
+.wf-practice-action p { font-size: 15px; line-height: 1.55; white-space: pre-wrap; }
+.wf-practice-companion-note { display: flex; align-items: flex-start; gap: 10px; }
+.wf-practice-companion-note img {
+  flex: 0 0 42px;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: #eaf2ff;
+  object-fit: cover;
+  object-position: center 22%;
+}
+.wf-practice-companion-note p {
+  padding: 10px 13px;
+  border-radius: 4px 16px 16px;
+  background: var(--hf-soft);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.wf-practice-feedback { min-width: 0; }
+.wireframe .wf-practice-feedback label { font-size: 17px; font-weight: 600; }
+.wireframe .wf-practice-feedback textarea {
+  resize: vertical;
+  min-height: 92px;
+  padding: 12px 14px;
+  border: 1px solid var(--hf-line);
+  border-radius: 14px;
+  background: #fbfdff;
+  color: var(--hf-ink);
+}
+.wf-practice-feedback-saved { display: grid; gap: 6px; border-bottom: 1px solid var(--hf-line); padding-bottom: 14px; }
+.wf-practice-feedback-saved > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.wf-practice-feedback-saved > p { white-space: pre-wrap; }
+.wireframe .wf-practice-feedback-saved button,
+.wireframe .wf-practice-timeline {
+  border: 0;
+  background: transparent;
+  color: var(--hf-brand);
+  min-height: 44px;
+  font-size: 14px;
+}
+.wf-practice-reference { display: grid; gap: 0; border-top: 1px solid var(--hf-line); }
+.wf-practice-reference details { border-bottom: 1px solid var(--hf-line); }
+.wf-practice-reference summary { cursor: pointer; padding-block: 11px; font-size: 14px; line-height: 22px; }
+.wf-practice-reference details[open] > :last-child { margin-bottom: 12px; }
+.wf-practice-timeline { justify-self: start; padding: 0; }
+.wf-practice-timeline span { margin-left: 3px; }
+.wireframe .practice-knowledge-list input { accent-color: var(--hf-brand); }
+
 .wf-body-agent-start .btn, .wf-body-agent-practice .btn { min-height: 44px; }
 .wf-notice-paper{position:relative;isolation:isolate;aspect-ratio:682/577;min-height:0;display:grid;align-items:center;padding:24% 14% 20%;gap:12px}
 .wf-notice-paper>img{position:absolute;inset:0;z-index:-1;width:100%;height:100%;object-fit:contain;pointer-events:none}

@@ -55,9 +55,11 @@ export type PlanVersion = {
 export type HarnessState = {
   phase: 'DISCOVERY' | 'PROPOSAL' | 'PLAN_REVIEW' | 'PRACTICING'
   revision: number
-  facts: Partial<Record<'goal' | 'constraint' | 'firstStep', { quote: string; messageId: string }>>
+  facts: Partial<Record<'goal' | 'constraint' | 'firstStep' | 'failedAttempt', { quote: string; messageId: string }>>
   version: PlanVersion | null
   confirmedVersionId: string | null
+  deferredFirstStep?: string
+  exploration?: { versionId: string; exploreId?: string; reason?: "busy" | "sensitive" }
 }
 
 export type ConversationMessage<Role extends 'user' | 'assistant'> = {
@@ -128,6 +130,7 @@ export type ConversationPractice = {
   previousPracticeId: string | null
   previous: PracticeJournalEntry | null
   planVersion?: PlanVersion
+  journalEntry?: PracticeJournalEntry
 }
 
 export type Store = {
@@ -167,13 +170,14 @@ export type Store = {
     sessionId: string; requireConfirmation?: boolean
   }): ConversationPractice | null
   startNextConversationPractice(sessionId: string, previousPracticeId: string, firstAction: string): ConversationPractice | null
+  preparePracticeReview(sessionId: string, id: string): ConversationPractice | null
   getConversationPractice(sessionId: string, id: string): ConversationPractice | null
   listConversationPractices(sessionId: string): ConversationPractice[]
   startPracticeExploration(sessionId: string, id: string, topic: string): ConversationPractice | null
   selectPracticeCards(sessionId: string, id: string, exploreId: string, ids: string[]): ConversationPractice | null
   saveConversationPracticeFeedback(sessionId: string, id: string, feedback: string): ConversationPractice | null
   saveConversationPracticeReview(sessionId: string, id: string, feedbackRevision: number, review: PracticeReview): ConversationPractice | null
-  saveConversationPracticeJournal(sessionId: string, id: string, feedbackRevision: number, review: PracticeReview): {
+  saveConversationPracticeJournal(sessionId: string, id: string, feedbackRevision: number, review: PracticeReview, finish?: boolean): {
     practice: ConversationPractice | null
     entry: PracticeJournalEntry | null
   }

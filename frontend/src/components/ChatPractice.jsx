@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { getChatPractice, listChatPractices, saveChatPracticeFeedback, startChatPractice } from '../services/conversation.js'
+import { getChatPractice, listChatPractices, prepareChatPracticeReview, saveChatPracticeFeedback, startChatPractice } from '../services/conversation.js'
 import ConversationPlanCard from './ConversationPlanCard.jsx'
 import ChatPracticeReview from './ChatPracticeReview.jsx'
 import ChatPracticeKnowledge from './ChatPracticeKnowledge.jsx'
-import PracticeCompanion from './PracticeCompanion.jsx'
 import { practiceCompanion } from '../practiceCompanion.js'
+import { highfiAssets } from '../highfiAssets.js'
 
 export function ChatPracticeStart({ draft, onStarted }) {
   const [firstAction, setFirstAction] = useState(draft.firstAction)
@@ -21,8 +21,8 @@ export function ChatPracticeStart({ draft, onStarted }) {
     setBusy(true)
     setError('')
     try {
-      const practice = await startChatPractice({ ...draft, firstAction: firstAction.trim() }, controller.signal)
-      if (!controller.signal.aborted) onStarted(practice)
+      const { practice, harness } = await startChatPractice({ ...draft, firstAction: firstAction.trim() }, controller.signal)
+      if (!controller.signal.aborted) onStarted(practice, harness)
     } catch (error) {
       if (!controller.signal.aborted) {
         setError(error.message)
@@ -85,31 +85,37 @@ export function ChatPracticeList({ onOpen }) {
   ))
 }
 
-export function ChatPracticeDetail({ id, initialPractice, focusReview, onJournalSaved }) {
+export function ChatPracticeDetail({ id, initialPractice, focusReview, prepareReview, finishReview, onJournalSaved, onOpenPractice }) {
   const [practice, setPractice] = useState(initialPractice)
   const [feedback, setFeedback] = useState(initialPractice?.feedback ?? '')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [saved, setSaved] = useState(false)
+  const [editingFeedback, setEditingFeedback] = useState(false)
   const feedbackField = useRef(null)
   const reviewHeading = useRef(null)
+  const hasPractice = Boolean(practice)
   const hasFeedback = Boolean(practice?.feedback)
   useEffect(() => {
-    if (focusReview && hasFeedback) reviewHeading.current?.focus()
-  }, [focusReview, hasFeedback])
+    if (focusReview && hasPractice) (hasFeedback ? reviewHeading : feedbackField).current?.focus()
+  }, [focusReview, hasPractice, hasFeedback])
+  useEffect(() => {
+    if (saved && !editingFeedback) reviewHeading.current?.focus()
+  }, [saved, editingFeedback])
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     if (initialPractice) return
     const controller = new AbortController()
-    getChatPractice(id, controller.signal).then(practice => {
+    const load = prepareReview ? prepareChatPracticeReview : getChatPractice
+    load(id, controller.signal).then(practice => {
       setPractice(practice)
       setFeedback(practice.feedback)
     }).catch(error => {
       if (!controller.signal.aborted) setError(error.message)
     })
     return () => controller.abort()
-  }, [id, initialPractice, attempt])
+  }, [id, initialPractice, attempt, prepareReview])
 
   function updatePractice(updated) {
     setPractice(current => current?.feedbackRevision > updated.feedbackRevision
@@ -127,6 +133,7 @@ export function ChatPracticeDetail({ id, initialPractice, focusReview, onJournal
       updatePractice(updated)
       setFeedback(updated.feedback)
       setSaved(true)
+      setEditingFeedback(false)
     } catch (error) {
       setError(error.message)
     } finally {
@@ -141,43 +148,66 @@ export function ChatPracticeDetail({ id, initialPractice, focusReview, onJournal
     </div>
   ) : <p role="status" className="flow-hint">正在读取实践…</p>
 
+  if (practice.journalEntry) return <article className="flow-card">
+    <h2>{practice.title}</h2>
+    <p>这次实践已结束，复盘已存入私人手帐。</p>
+    <button type="button" className="btn" onClick={() => onJournalSaved(practice.journalEntry)}>打开手帐</button>
+  </article>
+
   const companion = practiceCompanion({ status: practice.status, action: practice.firstAction, feedback: practice.feedback })
+  const showFeedbackForm = !hasFeedback || editingFeedback
   return (
     <>
-      <article className="flow-card">
-        <small>第 {practice.round || 1} 轮 · {practice.status === 'ended' ? '已结束' : practice.feedbackAt ? '已记录反馈' : '进行中'}</small>
+      <article className="wf-practice-hero">
+        <div className="wf-practice-hero-meta">
+          <span className="wf-tag">{practice.status === 'ended' ? '已结束' : practice.status === 'paused' ? '已搁置' : '进行中'}</span>
+          <small>第 {practice.round || 1} 轮{practice.timing ? ` · ${practice.timing}` : ''}</small>
+        </div>
         <h2>{practice.title}</h2>
-        {practice.timing && <p>{practice.timing}</p>}
-        {companion?.action !== 'record' && <p><strong>这次先做</strong><br />{practice.firstAction}</p>}
+        <div className="wf-practice-action"><small>先试这一步</small><p>{practice.firstAction}</p></div>
       </article>
-      {companion?.action === 'record' && <PracticeCompanion prompt={companion} onContinue={() => feedbackField.current?.focus()} />}
-      {practice.previous && (
-        <details className="flow-card chat-practice-original">
+      {companion && <aside className="wf-practice-companion-note" aria-label="看山">
+        <img src={highfiAssets.standing} alt="" />
+        <p>{companion.action === 'record'
+          ? '试完回来告诉我，哪一步顺利、哪一步卡住了。做了一点也值得记。'
+          : '这次的情况记下来了。我们可以一起看看，哪一步值得留到下次。'}</p>
+      </aside>}
+      {showFeedbackForm ? (
+        <form className="wf-practice-feedback chat-practice-form" onSubmit={submit}>
+          <label htmlFor="practice-feedback">这次试得怎么样？</label>
+          <textarea ref={feedbackField} id="practice-feedback" rows={3} maxLength={2000} value={feedback}
+            placeholder="写下一件你试过的事，或者遇到的卡点"
+            onChange={event => { setFeedback(event.target.value); setSaved(false) }} disabled={busy || practice.status === 'ended'} />
+          {error && <p role="alert">{error}</p>}
+          <button type="submit" className="wf-primary" disabled={busy || practice.status === 'ended' || !feedback.trim() || feedback.trim() === practice.feedback}>
+            {busy ? '正在保存…' : '保存这次记录'}
+          </button>
+        </form>
+      ) : <section className="wf-practice-feedback wf-practice-feedback-saved">
+        <div><h3>这次的记录</h3>{practice.status !== 'ended' &&
+          <button type="button" onClick={() => { setSaved(false); setEditingFeedback(true) }}>编辑记录</button>}</div>
+        <p>{practice.feedback}</p>
+        {saved && <p className="wf-sr" role="status">实践记录已保存。</p>}
+      </section>}
+      {practice.feedback && <ChatPracticeReview headingRef={reviewHeading} key={practice.feedbackRevision} practice={practice}
+        disabled={busy || feedback.trim() !== practice.feedback} finish={finishReview} onJournalSaved={onJournalSaved} />}
+      <div className="wf-practice-reference">
+        {practice.previous && <details className="chat-practice-original">
           <summary>对照上一轮</summary>
           <p><strong>上一轮行动</strong><br />{practice.previous.firstAction}</p>
           <p><strong>上一轮反馈</strong><br />{practice.previous.tried}</p>
           <p><strong>原先建议的调整</strong><br />{practice.previous.next}</p>
+        </details>}
+        {practice.plan && <details className="chat-practice-original">
+          <summary>查看原计划</summary>
+          <ConversationPlanCard plan={practice.plan} />
+        </details>}
+        <details>
+          <summary>知乎参考</summary>
+          <ChatPracticeKnowledge practice={practice} onUpdate={updatePractice} />
         </details>
-      )}
-      <form className="flow-card chat-practice-form" onSubmit={submit}>
-        <label htmlFor="practice-feedback">记录这次实践</label>
-        <textarea ref={feedbackField} id="practice-feedback" rows={4} maxLength={2000} value={feedback}
-          placeholder="你试了什么？有什么发现？"
-          onChange={event => { setFeedback(event.target.value); setSaved(false) }} disabled={busy || practice.status === 'ended'} />
-        {error && <p role="alert">{error}</p>}
-        {saved && <p role="status">实践记录已保存。</p>}
-        <button type="submit" className="btn" disabled={busy || practice.status === 'ended' || !feedback.trim() || feedback.trim() === practice.feedback}>
-          {busy ? '正在保存…' : '保存记录'}
-        </button>
-      </form>
-      {companion?.action === 'review' && <PracticeCompanion prompt={companion} onContinue={() => reviewHeading.current?.focus()} />}
-      <ChatPracticeKnowledge practice={practice} onUpdate={updatePractice} />
-      {practice.feedback && <ChatPracticeReview headingRef={reviewHeading} key={practice.feedbackRevision} practice={practice}
-        disabled={busy || feedback.trim() !== practice.feedback} onJournalSaved={onJournalSaved} />}
-      {practice.plan && <details className="flow-card chat-practice-original">
-        <summary>查看原计划</summary>
-        <ConversationPlanCard plan={practice.plan} />
-      </details>}
+        {onOpenPractice && <button type="button" className="wf-practice-timeline" onClick={onOpenPractice}>查看实践时间线 <span aria-hidden="true">›</span></button>}
+      </div>
     </>
   )
 }

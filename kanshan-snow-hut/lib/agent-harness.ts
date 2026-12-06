@@ -63,18 +63,46 @@ export function reviseStep(previous: ConversationPlan, updated: ConversationPlan
   }
 }
 
+function expressesWillingness(quote: string) {
+  if (/(?:不愿意|不想|不能接受|接受不了|不太能|做不到|没法|坚持不下)/u.test(quote)) return false;
+  if (/(?:愿意|可以接受|能接受|能做到|想先|打算|可以先|能先|先试试|不超过|我可以|我能|可行)/u.test(quote)) return true;
+  return /[0-9一二两三四五六七八九十半百]+\s*(?:分钟|小时|页|道|公里|米|次|天|秒|组|段)(?:以内|以下|左右)?(?:就好|就行|就够|也行)[。！!]?$/u.test(quote)
+    || /^[0-9一二两三四五六七八九十半百]+\s*(?:分钟|小时|页|道|公里|米|次|天|秒|组|段)(?:以内|以下)[。！!]?$/u.test(quote);
+}
+
+const shortAdjustment = /^(?:(?:我觉得|我选|先试|就选|那就)\s*)?(?:(?:每天|每周|每次)\s*)?[\d零一二两三四五六七八九十半百]+\s*(?:个\s*)?(?:分钟|小时|页|道|公里|米|次|天|秒|组|段)(?:左右|以内|以下)?(?:就好|就行|就够|也行|吧|可以|好了)?[。！!]*$/u;
+
+function answersAdjustmentQuestion(latest: string, previousReply?: string) {
+  if (!shortAdjustment.test(latest.normalize("NFKC"))) return false;
+  const questions = previousReply?.normalize("NFKC").match(/[^。！!?\n]+\?/gu);
+  const question = questions?.at(-1);
+  if (!question) return false;
+  const asksForAmount = /(?:多少|多大|多长|多久|哪(?:一)?个|哪种|还是|几(?:个|分钟|小时|页|道|公里|米|次|天|秒|组|段))/u.test(question)
+    && /(?:接受|愿意|想先|先试|容易|从.+开始|能做到)/u.test(question);
+  const checksSuggestedAmount = /(?:幅度|先试|先从).*(?:怎么样|如何|可以吗|行吗|合适吗|可行吗)/u.test(question);
+  return asksForAmount || checksSuggestedAmount;
+}
+
 export function decideTurn(input: {
   state: HarnessState; content: string; userMessageId: string; versionId: string;
   action: Action; suggestedFacts: { kind: Fact; quote: string }[]; plan?: ConversationPlan; currentPlan?: ConversationPlan;
+  previousReply?: string;
 }) {
   const { state, action, content, userMessageId, versionId } = input;
   const policy = turnPolicy(state, content);
   const facts = { ...state.facts };
+  const latest = latestUserText(content);
   for (const { kind, quote } of input.suggestedFacts) {
-    if (quote.length >= 2 && quote.length <= 180 && latestUserText(content).includes(quote)) facts[kind] = { quote, messageId: userMessageId };
+    if (quote.length < 2 || quote.length > 180 || !latest.includes(quote)) continue;
+    if (kind === "firstStep" && !expressesWillingness(quote)) continue;
+    facts[kind] = { quote, messageId: userMessageId };
+  }
+  if (state.phase === "DISCOVERY" && policy.mode === "chat" && facts.goal && facts.constraint
+    && answersAdjustmentQuestion(latest, input.previousReply)) {
+    facts.firstStep = { quote: latest, messageId: userMessageId };
   }
   const next = { ...state, revision: state.revision + 1, facts };
-  if (policy.mode === "decline") return { state: { ...next, phase: "DISCOVERY" as const, facts: {}, version: null, confirmedVersionId: null }, actual: "reply", blocked: action === "reply" ? null : "USER_DECLINED" };
+  if (policy.mode === "decline") return { state: { ...next, phase: "DISCOVERY" as const, deferredFirstStep: facts.firstStep?.quote, version: null, confirmedVersionId: null, exploration: undefined }, actual: "reply", blocked: action === "reply" ? null : "USER_DECLINED" };
   if (input.plan || action === "generate_plan" || action === "revise_plan") {
     const revision = policy.mode === "revise";
     const authorized = (policy.mode === "generate" && action === "generate_plan") || (revision && action === "revise_plan");
@@ -88,14 +116,15 @@ export function decideTurn(input: {
       planId: parent?.planId ?? versionId, versionId, number: (parent?.number ?? 0) + 1,
       parentVersionId: parent?.versionId ?? null, sourceMessageId: userMessageId,
     };
-    return { state: { ...next, phase: "PLAN_REVIEW" as const, version, confirmedVersionId: null }, actual: action, blocked: null, plan };
+    return { state: { ...next, phase: "PLAN_REVIEW" as const, version, confirmedVersionId: null, exploration: undefined, deferredFirstStep: undefined }, actual: action, blocked: null, plan };
+  }
+  const ready = facts.goal && facts.constraint && facts.firstStep &&
+    facts.firstStep.quote !== state.deferredFirstStep;
+  if (state.phase === "DISCOVERY" && policy.mode === "chat" && ready) {
+    return { state: { ...next, phase: "PROPOSAL" as const }, actual: "propose_plan", blocked: null };
   }
   if (action === "propose_plan") {
-    const ready = facts.goal && (facts.constraint || facts.firstStep);
-    if (state.phase === "DISCOVERY" && policy.mode === "chat" && ready) {
-      return { state: { ...next, phase: "PROPOSAL" as const }, actual: action, blocked: null };
-    }
-    return { state: next, actual: "reply", blocked: "PROPOSAL_NOT_ALLOWED" };
+    return { state: next, actual: "ask_question", blocked: "PROPOSAL_NOT_ALLOWED" };
   }
   return { state: next, actual: action, blocked: null };
 }

@@ -4,6 +4,7 @@ import { confirmChatPlan, listChatPracticeJournal } from '../services/conversati
 import ConversationPlanCard from '../components/ConversationPlanCard.jsx'
 import { ChatPracticeDetail, ChatPracticeStart } from '../components/ChatPractice.jsx'
 import PracticeSources from '../components/PracticeSources.jsx'
+import PlanExploration from '../components/PlanExploration.jsx'
 import PracticeCompanion from '../components/PracticeCompanion.jsx'
 import { practiceCompanion } from '../practiceCompanion.js'
 import { Button, Card, BagChoice, Composer, Field, Sheet, Tabs } from './ui.jsx'
@@ -24,7 +25,7 @@ const titles = {
   home: '看山雪屋', history: '聊天历史', chat: '和看山聊着', zhihu: '知乎内容', source: '来自知乎的内容', plan: '实践草案',
   bag: '双背包', experience: '知乎经验', practice: '我的实践', record: '记下这次的真实情况',
   follow: '和看山聊着', adjust: '调整这次实践', review: '轻量复盘', done: '我的实践',
-  'agent-start': '开始实践', 'agent-practice': '和看山复盘', 'agent-entry': '私人实践手帐',
+  'agent-start': '开始实践', 'agent-practice': '这次实践', 'agent-entry': '私人实践手帐',
   journal: '我的手帐', entry: '阅读后的这份手帐', share: '公开经验帖预览',
 }
 const bagTabs = ['我的背包', '看山的背包']
@@ -37,7 +38,14 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
   const practiceLocked = remotePractices.saving || Boolean(remotePractices.retry)
   const notebook = PRACTICES_USE_MOCK ? localNotebook : { ...localNotebook, practices: remotePractices.items }
   const [savedExperiences, saveExperiences] = useStoredState('snowhouse-1205-experiences-' + (USE_MOCK ? 'demo' : 'live'), [])
-  const [pages, setPages] = useState([homePage])
+  const [openNewChat] = useState(() => new URLSearchParams(window.location.search).get('chat') === 'new')
+  const [pages, setPages] = useState(() => openNewChat ? [homePage, { name: 'chat', key: 'new-chat', focus: true }] : [homePage])
+  useEffect(() => {
+    if (!openNewChat) return
+    const url = new URL(window.location.href)
+    url.searchParams.delete('chat')
+    window.history.replaceState(window.history.state, '', url)
+  }, [openNewChat])
   const [sheet, setSheet] = useState(null)
   const [bag, setBag] = useState(bagTabs[0])
   const [myTab, setMyTab] = useState('我的问题')
@@ -82,9 +90,10 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
   const plan = item ? { ...item, ...item.planDraft } : notebook.drafts.import
   const scopedChat = name === 'chat' && Boolean(item)
   const demoChat = scopedChat && USE_MOCK && !item?.agentLinked
-  const remoteConversation = useMainConversation()
+  const remoteConversation = useMainConversation(openNewChat)
   const remoteStatus = remoteConversation.state.conversationStatus
   const remotePending = remoteStatus.pendingMessage
+  const previousConversationId = Object.keys(remoteConversation.state.sessions).findLast(id => id.startsWith('conv_'))
   const normalThread = {
     messages: remoteConversation.state.conversation.messages,
     conversationId: remoteConversation.state.conversation.conversationId,
@@ -95,12 +104,13 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     ready: remoteStatus.status === 'ready' || remoteStatus.status === 'send_error',
     error: remoteStatus.error,
     pending: remotePending,
+    partial: remoteStatus.partial,
     sending: ['sending', 'confirming', 'loading'].includes(remoteStatus.status),
     loading: ['loading', 'confirming'].includes(remoteStatus.status),
     status: remoteStatus.status,
     errorCode: remoteStatus.errorCode,
     missing: remoteStatus.errorCode === 'CONVERSATION_NOT_FOUND',
-    send: (_context, retry = Boolean(remotePending), text) => remoteConversation.send(text, retry),
+    send: (_context, retry = false, text) => remoteConversation.send(text, retry),
     reload: () => remoteConversation.openConversation(true),
     startNew: remoteConversation.newConversation,
     readScrollTop: remoteConversation.state.conversation.readScrollTop,
@@ -153,8 +163,14 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     const previous = focusPositions.current[page.key]
     const restored = previous?.element?.isConnected ? previous.element : previous && [...pageRoot.current.querySelectorAll('button,input,textarea,a')]
       .find(element => previous.label ? element.getAttribute('aria-label') === previous.label : element.textContent === previous.text)
-    if (restored) restored.focus({ preventScroll: true })
-    else if (pages.length > 1) pageRoot.current?.querySelector('.wf-nav')?.focus({ preventScroll: true })
+    const composerField = pageRoot.current?.querySelector('.wf-composer textarea')
+    // Focusing the home composer opens chat, so restore focus to the scene's chat entry instead.
+    const target = name === 'home' && restored === composerField
+      ? pageRoot.current?.querySelector('[aria-label="和看山聊天"]')
+      : restored ?? (pages.length > 1
+        ? (name === 'chat' && page.focus ? composerField : pageRoot.current?.querySelector('.wf-nav'))
+        : null)
+    target?.focus({ preventScroll: true })
   }, [page.key])
   useEffect(() => {
     const onKey = event => {
@@ -178,7 +194,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
       const view = body.current
       if (view.scrollHeight - view.scrollTop - view.clientHeight < 220) view.scrollTop = view.scrollHeight
     }
-  }, [thread.messages.length, name, page.anchor, page.key])
+  }, [thread.messages.length, thread.partial, name, page.anchor, page.key])
 
   async function startPlan(message) {
     const { conversationId } = thread
@@ -201,11 +217,25 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
       }
     }
     const first = plan.sections[0].steps[0]
-    go('agent-start', { draft: {
+    go('agent-start', { setHarness: thread.setHarness, draft: {
       conversationId, messageId: message.messageId, title: plan.title, timing: plan.timing,
       ...(planVersion && { versionId: planVersion.versionId }),
       firstAction: [first.label, first.detail].filter(Boolean).join('：').slice(0, 300),
     } })
+  }
+
+  async function retryPlanExploration(versionId) {
+    const { conversationId, setHarness } = thread
+    try {
+      setHarness(conversationId, await confirmChatPlan(conversationId, versionId))
+    } catch (error) {
+      setToast(error.message)
+    }
+  }
+
+  function openPracticeReview(practiceId) {
+    if (PRACTICES_USE_MOCK) go('review', { id: practiceId })
+    else go('agent-practice', { id: practiceId, prepareReview: true, finishReview: true, focusReview: true })
   }
 
   function promptPlanReply(text) {
@@ -372,7 +402,13 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     && !notebook.questions.some(question => question.text === questionText.trim()))
   const recordablePractices = notebook.practices.filter(practice => ['active', 'paused'].includes(practice.status))
   const sourceKey = source?.id || source?.url
+  const replacingFailedMessage = thread.status === 'send_error' && thread.pending && thread.input.trim() &&
+    thread.input.trim() !== (thread.pending.displayContent || thread.pending.content).trim() &&
+    !thread.missing && thread.errorCode !== 'REQUEST_CONFLICT'
+  const canSendDraft = thread.ready && !thread.sending && Boolean(thread.input.trim()) &&
+    (!thread.pending || replacingFailedMessage)
   function sendMessage() {
+    if (!canSendDraft) return
     if (fox === 'exploring') setCompanionHome(true)
     thread.send(scopedChat && includeContext ? context : '')
   }
@@ -380,17 +416,17 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     if (name !== 'chat' || !sendFromHome.current) return
     if (!thread.ready && !thread.error) return
     sendFromHome.current = false
-    if (thread.ready && !thread.pending) sendMessage()
+    if (canSendDraft) sendMessage()
   }, [name, thread.ready, thread.error])
 
   const composer = <Composer key={name} value={thread.input} write={thread.write}
     open={name === 'home' ? () => chat({ focus: true }) : undefined} autoFocus={page.focus}
     disabled={name === 'home'
       ? thread.sending || (!thread.input.trim() && !thread.pending)
-      : !thread.ready || thread.sending || Boolean(thread.pending) || !thread.input.trim()}
+      : !canSendDraft}
     send={() => {
       if (name === 'home') {
-        sendFromHome.current = Boolean(thread.input.trim() && !thread.pending)
+        sendFromHome.current = Boolean(thread.input.trim() && (!thread.pending || replacingFailedMessage))
         chat()
         return
       }
@@ -414,6 +450,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     case 'notice':
       contents = <><div className="wf-notice-paper"><img src={coreAssets['notice-paper'].src} alt=""/><div><h2>{noteStatus.title}</h2><p>{noteStatus.text}</p></div></div><div className="wf-map-wrap"><img className="wf-map" src={highfiAssets.map} alt="探索路线：雪屋出发、雪松林遇见同路人、问答树屋听不同看法、带经验回家"/>{fox === 'returned' && exploreId && <img className="wf-map-marker" src={coreAssets['map-marker'].src} alt="本轮探索已完成，回到雪屋"/>}</div><Card>
         {fox === 'exploring' && <p>{retrievalNote?.currentTask || '正在等待后台探索状态。'}</p>}
+        {fox === 'error' && <><p role="alert">{retrievalError || '本轮采风失败。'}</p><Button onClick={retryRetrieval}>重试采风</Button></>}
         {fox === 'returned' && <p>{currentUnread.length ? '本次经验已入包，逐条查看详情后才标为已读。' : '本次任务已完成，暂无本轮未读经验。'}</p>}
         {experiences.length > 0 && <Button primary onClick={() => enterBag(bagTabs[1], '我的问题', currentUnread.length ? exploreId : undefined)}>{currentUnread.length ? '查看本次收获' : '查看历史收获'}</Button>}</Card></>
       break
@@ -468,13 +505,17 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
           </details>}
           </article>
         })}
+        {thread.harness?.phase === 'PRACTICING' && thread.harness.exploration && <PlanExploration
+          key={thread.harness.exploration.exploreId || thread.harness.exploration.versionId}
+          {...thread.harness.exploration} retry={() => retryPlanExploration(thread.harness.exploration.versionId)}/>}
         {thread.harness?.phase === 'PROPOSAL' && !thread.pending && !thread.sending && <div className="wf-actions">
           <Button onClick={() => promptPlanReply('一起制定')}>一起制定计划</Button>
           <Button onClick={() => promptPlanReply('先聊聊')}>先聊聊</Button>
         </div>}
         {thread.pending && !thread.messages.some(message => message.messageId === thread.pending.optimisticId) &&
           <p className="wf-bubble from-user">{thread.pending.displayContent || thread.pending.content}</p>}
-        {thread.sending && !thread.loading && <p role="status">看山正在回复…</p>}
+        {thread.partial && <article className="wf-bubble" aria-busy="true">{thread.partial}</article>}
+        {thread.sending && !thread.loading && !thread.partial && <p role="status">看山正在回复…</p>}
         {thread.status === 'confirming' && <p role="status">正在确认上一条消息…</p>}
         {thread.error && <p role="alert">{thread.error} <Button onClick={() => {
           if (thread.missing || thread.errorCode === 'REQUEST_CONFLICT') thread.startNew()
@@ -491,7 +532,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
             setCandidate(''); setToast('已放入我的背包。')
           }}>确认问题</Button><Button onClick={() => setCandidate('')}>先继续聊</Button>
         </Card>}
-        {lastUser && !feedbackCandidate && recordablePractices.length > 0 &&
+        {lastUser && !feedbackCandidate && (scopedChat || thread.harness?.phase === 'PRACTICING') && recordablePractices.length > 0 &&
           !recordablePractices.some(practice => practice.records.some(record => record.sourceMessageId === lastUser.messageId)) &&
           <Button onClick={() => {
             setFeedbackCandidate(questionText)
@@ -586,9 +627,9 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
             <p>{card.summary}</p><div className="wf-row"><Button onClick={() => see(card)}>详情与原文</Button><Button onClick={() => see(card, 'chat')}>聊聊这条经验</Button></div>
             <Button onClick={() => hideExperience(card)}>不感兴趣</Button>
           </Card>)}
-          {away || fox === 'error' ? <Button onClick={() => legacy('note')}>查看采风进度</Button> : null}
-          <Button onClick={() => legacy('backpack')}>打开经验交换</Button>
-          {!away && <Button onClick={() => legacy('chat')}>和看山商量采风目标</Button>}
+          {away || fox === 'error' ? <Button onClick={() => go('notice')}>查看采风进度</Button> : null}
+          <Button onClick={() => legacy('backpack')}>打开旧版经验交换</Button>
+          {!away && <Button onClick={() => legacy('chat')}>手动采风 · 旧版入口</Button>}
         </>}
       </>
       break
@@ -604,17 +645,17 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
       break
     }
     case 'agent-start':
-      contents = page.draft && <ChatPracticeStart draft={page.draft} onStarted={practice => {
+      contents = page.draft && <ChatPracticeStart draft={page.draft} onStarted={(practice, harness) => {
+        if (harness) page.setHarness?.(page.draft.conversationId, harness)
         remotePractices.reload()
         go('agent-practice', { id: practice.id, initialPractice: practice }, true)
       }}/>
       break
     case 'agent-practice':
-      contents = <>
-        <Button onClick={() => { remotePractices.reload(); go('practice', { id }) }}>在我的实践里打开</Button>
-        <ChatPracticeDetail key={id} id={id} initialPractice={page.initialPractice} focusReview={page.focusReview}
-          onJournalSaved={entry => go('agent-entry', { entry })}/>
-      </>
+      contents = <ChatPracticeDetail key={id} id={id} initialPractice={page.initialPractice} focusReview={page.focusReview}
+          prepareReview={page.prepareReview} finishReview={page.finishReview}
+          onOpenPractice={() => { remotePractices.reload(); go('practice', { id }) }}
+          onJournalSaved={entry => { remotePractices.reload(); go('agent-entry', { entry }) }}/>
       break
     case 'agent-entry':
       if (page.entry) {
@@ -641,9 +682,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
             else if (nativeAdjustment) go('follow', { id })
             else go('agent-practice', { id, focusReview: true })
           }}/>}
-          {item.agentLinked && item.status === 'ended' &&
-            <Button onClick={() => go('agent-practice', { id })}>查看看山的复盘</Button>}
-          <PracticeDetail item={item} go={go} edit={edit} openChat={chat} confirm={setSheet} live={!PRACTICES_USE_MOCK} onEdit={() => go('plan', { id })} remove={() => {
+          <PracticeDetail item={item} go={go} edit={edit} openReview={() => openPracticeReview(id)} openChat={chat} confirm={setSheet} live={!PRACTICES_USE_MOCK} onEdit={() => go('plan', { id })} remove={() => {
           const undo = revision => {
             back()
             setSheet({ title: '实践已删除', text: '如需恢复这份未开始的实践，请点击撤销。', label: '撤销删除', action: () => {
@@ -672,8 +711,8 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
         <Field label="记下一点真实情况" multiline value={item.recordDraft} onChange={event => { setRecordSaved(false); editLocal({ recordDraft: event.target.value }) }}/>
         <small>写一项观察、感受或困难就好。</small><p><Button onClick={() => chat({ id })}>也可以和看山说说</Button></p></>
       actions = recordSaved ? footer(<>
-        {item.agentLinked && <Button primary onClick={() => go('agent-practice', { id, focusReview: true }, true)}>带着这条记录去复盘</Button>}
-        <Button primary={!item.agentLinked} onClick={back}>返回这次实践</Button>
+        {!PRACTICES_USE_MOCK && <Button primary onClick={() => go('agent-practice', { id, prepareReview: true, focusReview: true }, true)}>带着这条记录去复盘</Button>}
+        <Button primary={PRACTICES_USE_MOCK} onClick={back}>返回这次实践</Button>
       </>) : footer(<><Button primary disabled={!item.recordDraft.trim()} onClick={() => {
         const record = { id: newId(), text: item.recordDraft.trim(), time: new Date().toISOString(), version: item.versions.length + 1 }
         edit(previous => ({ ...appendRecord(previous, record), recordDraft: '', careDeferredUntil: 0 }), () => setRecordSaved(true))
@@ -688,7 +727,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
           {item.status === 'active' && <Button onClick={() => setSheet({ title: '搁置这次实践？', text: '会保留这次实践与已有记录。', action: () => {
             edit({ status: 'paused' }, () => returnToPractice(id))
           } })}>先搁置</Button>}
-          <Button onClick={() => go('review', { id })}>结束并复盘</Button>
+          <Button onClick={() => openPracticeReview(id)}>结束并复盘</Button>
           <Button onClick={() => { edit({ careDeferredUntil: Date.now() + (careIntervalMs(item.frequency) || 86400000) }, back) }}>晚些再关心我</Button>
         </div>
         <Card><small>带回的经验 · 演示</small><p>读累时先缩小范围，以读完两段为一次尝试。</p></Card>
@@ -767,6 +806,15 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     <Button onClick={() => { setSheet(null); legacy('chat') }}>演示看山采风</Button>
   </> })
   const chatMenu = () => setSheet({ title: '这次交流', extra: <>
+    {!scopedChat && <Button disabled={normalThread.sending} onClick={() => {
+      setSheet(null)
+      normalThread.startNew(true)
+      if (body.current) body.current.scrollTop = 0
+    }}>开始新对话</Button>}
+    {!scopedChat && previousConversationId && !normalThread.conversationId && !normalThread.pending && !normalThread.sending && <Button onClick={() => {
+        setSheet(null)
+        remoteConversation.openConversation(true, previousConversationId)
+    }}>继续上一段对话</Button>}
     {canSaveQuestion && <Button onClick={() => {
       setSheet(null)
       setCandidate(questionText)

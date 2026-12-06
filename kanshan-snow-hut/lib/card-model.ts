@@ -43,6 +43,7 @@ export type CardModelOptions = {
   env?: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
+  onPartialJson?: (json: string) => void;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -111,7 +112,7 @@ export async function requestStructuredModelJson(
 
   const endpoint = endpointFromBase(baseUrl);
   const jsonSchemaEnabled = env.KANSHAN_CARD_MODEL_JSON_SCHEMA?.trim().toLowerCase() !== "false";
-  const body: Record<string, unknown> = { model, messages, stream: false };
+  const body: Record<string, unknown> = { model, messages, stream: Boolean(options.onPartialJson) };
   if (jsonSchemaEnabled) {
     body.response_format = {
       type: "json_schema",
@@ -119,6 +120,9 @@ export async function requestStructuredModelJson(
     };
   }
 
+  const signal = options.signal
+    ? AbortSignal.any([options.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
+    : AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   let response: Response;
   try {
     response = await (options.fetchImpl ?? fetch)(endpoint, {
@@ -130,9 +134,7 @@ export async function requestStructuredModelJson(
       body: JSON.stringify(body),
       cache: "no-store",
       redirect: "error",
-      signal: options.signal
-        ? AbortSignal.any([options.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
-        : AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal,
     });
   } catch (error) {
     const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
@@ -148,6 +150,40 @@ export async function requestStructuredModelJson(
   }
   if (!response.ok) {
     throw new CardModelError("RETRIEVE_FAILED", `知识卡模型暂不可用（HTTP ${response.status}）。`, 502);
+  }
+
+  if (options.onPartialJson && response.headers.get("content-type")?.includes("text/event-stream") && response.body) {
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    let content = "";
+    let completed = false;
+    try {
+      while (!completed) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += value;
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          if (!line.startsWith("data:")) continue;
+          const data = line.slice(5).trim();
+          if (data === "[DONE]") { completed = true; break; }
+          const choice = JSON.parse(data).choices?.[0];
+          if (choice?.finish_reason === "stop") completed = true;
+          const delta = choice?.delta?.content;
+          if (typeof delta !== "string") continue;
+          content += delta;
+          if (content.length > 100_000) throw new Error("stream too large");
+          options.onPartialJson(content);
+        }
+      }
+      if (!completed) throw new Error("incomplete model reply");
+      return parseContent(content);
+    } catch {
+      throw new CardModelError("RETRIEVE_FAILED", "模型回复中断，请重试。", signal.aborted ? 504 : 502);
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
   }
 
   let payload: unknown;

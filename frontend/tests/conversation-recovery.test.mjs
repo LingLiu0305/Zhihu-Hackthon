@@ -23,6 +23,21 @@ test('explicit new chat preserves draft and unavailable session, then GET initia
 const serverUser = (messageId, content) => ({ messageId, role: 'user', content, createdAt: '2026-12-02T00:00:00.000Z' })
 const serverAssistant = messageId => ({ messageId, role: 'assistant', content: 'reply', createdAt: '2026-12-02T00:00:01.000Z' })
 
+test('explicit new chat opens a blank composer without moving the old draft or request', () => {
+  const pending = { requestId: 'old', content: 'old message', conversationId: 'conv_old', optimisticId: 'local-old' }
+  const state = fresh()
+  state.conversation = { ...state.conversation, conversationId: 'conv_old', draft: 'old draft', messages: [serverUser('old-user', 'old history')] }
+  state.conversationStatus = { ...state.conversationStatus, pendingMessage: pending }
+  const next = conversationReducer(state, { type: 'new-chat', empty: true })
+  assert.equal(next.conversation.conversationId, null)
+  assert.deepEqual(next.conversation.messages, [])
+  assert.equal(next.conversation.draft, '')
+  assert.equal(next.conversationStatus.status, 'ready')
+  assert.equal(next.conversationStatus.pendingMessage, null)
+  assert.equal(next.sessions.conv_old.draft, 'old draft')
+  assert.deepEqual(next.sessions.conv_old.pending, pending)
+})
+
 test('restore keeps an unconfirmed request pending even when history has identical text', () => {
   const pending = { requestId: 'req-a', content: 'same text', conversationId: 'conv_a', optimisticId: 'local-a' }
   let state = { ...fresh(), conversationStatus: { ...fresh().conversationStatus, pendingMessage: pending }, sessions: { 'conv_a': { draft: '', draftRevision: 0, readScrollTop: 0, pending } } }
@@ -124,4 +139,12 @@ test('failed history restore leaves pending request available and blocks complet
   const failed = conversationReducer(state, { type: 'restore-failure', error: 'temporary failure', code: 'UPSTREAM_ERROR' })
   assert.equal(failed.conversationStatus.status, 'restore_error')
   assert.equal(failed.conversationStatus.pendingMessage.requestId, 'restore-rid')
+})
+
+test('starting a send immediately clears the submitted draft while keeping the original request', () => {
+  const state = conversationReducer(fresh(), { type: 'draft', value: '我想继续聊' })
+  const pending = {requestId:'clear', content:'我想继续聊', draftSnapshot:'我想继续聊', draftRevision:state.conversation.draftRevision}
+  const sending = conversationReducer(state, {type:'send-start', pending})
+  assert.equal(sending.conversation.draft, '')
+  assert.equal(sending.conversationStatus.pendingMessage.content, pending.content)
 })

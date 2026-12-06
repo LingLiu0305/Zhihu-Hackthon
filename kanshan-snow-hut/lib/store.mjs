@@ -228,7 +228,7 @@ function allowsPracticeChange(previous, next) {
 }
 
 function decodePractice(row) {
-  return { ...JSON.parse(row.document_json), revision: row.revision, ...(row.agent_linked ? { agentLinked: true } : {}) }
+  return { ...JSON.parse(row.document_json), revision: row.revision, ...(row.agent_linked ? { agentLinked: true } : {}), ...(row.agent_journal_saved ? { agentJournalSaved: true } : {}) }
 }
 
 function decodeConversationPractice(row) {
@@ -308,7 +308,7 @@ export function createStore(databasePath = defaultDatabasePath()) {
   db.exec('BEGIN IMMEDIATE')
   try {
     const version = db.prepare('PRAGMA user_version').get().user_version
-    if (version < 1) db.exec(`${schemaV1} PRAGMA user_version = 1;`)
+    db.exec(schemaV1)
     if (version < 2) db.exec(schemaV2)
     if (version < 3) db.exec(schemaV3)
     // Both older branches used version 4 for different tables.
@@ -332,12 +332,14 @@ export function createStore(databasePath = defaultDatabasePath()) {
   const findExploration = db.prepare('SELECT * FROM explorations WHERE session_id = ? AND id = ?')
   const findRequest = db.prepare('SELECT * FROM explorations WHERE session_id = ? AND request_id = ?')
 
-  const findPractice = db.prepare(`SELECT p.*, EXISTS(
+  const practiceFields = `p.*, EXISTS(
     SELECT 1 FROM conversation_practices a WHERE a.session_id = p.session_id AND a.id = p.id
-  ) AS agent_linked FROM practices p WHERE p.session_id = ? AND p.id = ?`)
-  const listPractices = db.prepare(`SELECT p.*, EXISTS(
-    SELECT 1 FROM conversation_practices a WHERE a.session_id = p.session_id AND a.id = p.id
-  ) AS agent_linked FROM practices p WHERE p.session_id = ? AND p.deleted = 0 ORDER BY p.created_at DESC, p.rowid DESC`)
+  ) AS agent_linked, EXISTS(
+    SELECT 1 FROM journal_entries j WHERE j.session_id = p.session_id AND j.entry_id = p.id
+  ) AS agent_journal_saved`
+  const findPractice = db.prepare(`SELECT ${practiceFields} FROM practices p WHERE p.session_id = ? AND p.id = ?`)
+  const listPractices = db.prepare(`SELECT ${practiceFields} FROM practices p
+    WHERE p.session_id = ? AND p.deleted = 0 ORDER BY p.created_at DESC, p.rowid DESC`)
   const insertPractice = db.prepare('INSERT INTO practices (session_id, id, revision, document_json, created_at) VALUES (?, ?, 1, ?, ?)')
   const updatePractice = db.prepare('UPDATE practices SET revision = ?, deleted = ?, document_json = ? WHERE session_id = ? AND id = ?')
 
@@ -360,6 +362,8 @@ export function createStore(databasePath = defaultDatabasePath()) {
 
   const findConversationPractice = db.prepare('SELECT * FROM conversation_practices WHERE session_id = ? AND id = ?')
 
+  const findPracticeJournal = db.prepare('SELECT entry_json FROM journal_entries WHERE session_id = ? AND entry_id = ?')
+
   function loadAgentPractice(sessionId, id) {
     const metadata = findConversationPractice.get(sessionId, id)
     const practice = findPractice.get(sessionId, id)
@@ -368,6 +372,7 @@ export function createStore(databasePath = defaultDatabasePath()) {
     const document = decodePractice(practice)
     const record = document.records.at(-1)
     const feedbackRevision = metadata.feedback_revision + practice.revision
+    const journal = document.status === 'ended' && findPracticeJournal.get(sessionId, id)
     return {
       ...result,
       planVersion: getPlanVersion(sessionId, result.conversationId, result.messageId)?.planVersion,
@@ -375,6 +380,7 @@ export function createStore(databasePath = defaultDatabasePath()) {
       firstAction: document.action,
       timing: document.period ?? result.timing,
       status: document.status,
+      ...(journal && { journalEntry: JSON.parse(journal.entry_json) }),
       feedback: record?.text ?? '',
       feedbackAt: record ? Date.parse(record.time) : null,
       feedbackRevision,
@@ -454,6 +460,25 @@ export function createStore(databasePath = defaultDatabasePath()) {
       VALUES (?, ?, ?, ?, ?, 'exploring', '{"user":[],"fox":[]}', ?, ?)`)
       .run(id, sessionId, requestId ?? null, JSON.stringify(goal), originalAnswerUrl, now, now)
     return { created: true, record: decodeExploration(findExploration.get(sessionId, id)) }
+  }
+
+  function queueConfirmedPlan(sessionId, state, message) {
+    if (state.exploration?.exploreId || state.exploration?.reason === 'sensitive') return state
+    const { versionId } = message.planVersion
+    const question = message.plan.title.trim()
+    if (/[\w.+-]+@[\w.-]+\.[a-z]{2,}|\d(?:[ -]?\d){6,}|密码|密钥|身份证|住址|手机号|银行卡|验证码/iu.test(question)) {
+      return { ...state, exploration: { versionId, reason: 'sensitive' } }
+    }
+    try {
+      const { record } = enqueueExploration({
+        sessionId, requestId: 'confirmed-plan:' + versionId,
+        goal: { question, intent: '寻找适用于这项实践的方法和经验', originalAnswerUrl: null },
+      })
+      return { ...state, exploration: { versionId, exploreId: record.id } }
+    } catch (error) {
+      if (error.code !== 'RATE_LIMITED') throw error
+      return state.exploration?.reason === 'busy' ? state : { ...state, exploration: { versionId, reason: 'busy' } }
+    }
   }
 
   return {
@@ -668,10 +693,20 @@ export function createStore(databasePath = defaultDatabasePath()) {
         const message = getPlanVersion(sessionId, conversationId, versionId)
         if (!message?.planVersion) return null
         const state = getHarness(sessionId, conversationId)
-        if (state?.phase === 'PRACTICING' && state.confirmedVersionId === versionId) return state
-        const confirmed = confirmVersion(state, versionId)
-        if (confirmed !== state) writeHarness.run(sessionId, conversationId, JSON.stringify(confirmed))
-        return confirmed
+        const confirmed = state?.phase === 'PRACTICING' && state.confirmedVersionId === versionId
+          ? state : confirmVersion(state, versionId)
+        const updated = confirmed.phase === 'PRACTICING'
+          ? queueConfirmedPlan(sessionId, confirmed, message) : confirmed
+        if (updated !== state) {
+          updated.revision = state.revision + 1
+          writeHarness.run(sessionId, conversationId, JSON.stringify(updated))
+          const started = findRootPractice.get(sessionId, conversationId, versionId)
+          if (started && updated.exploration?.exploreId && !started.explore_id) {
+            db.prepare('UPDATE conversation_practices SET explore_id = ? WHERE session_id = ? AND id = ?')
+              .run(updated.exploration.exploreId, sessionId, started.id)
+          }
+        }
+        return updated
       })
     },
     startConversationPractice({ sessionId, conversationId, messageId, title, timing, firstAction, requireConfirmation }) {
@@ -683,20 +718,23 @@ export function createStore(databasePath = defaultDatabasePath()) {
         const state = getHarness(sessionId, conversationId)
         if (!message.plan && (state || requireConfirmation)) return null
         if (requireConfirmation && !message.planVersion) return null
+        let exploreId = null
         if (message.planVersion) {
           if (requireConfirmation && state?.confirmedVersionId !== messageId) {
             throw attachCode(new Error('请先确认当前计划版本'), 'PLAN_VERSION_CONFLICT')
           }
           const confirmed = confirmVersion(state, messageId)
-          writeHarness.run(sessionId, conversationId, JSON.stringify({
-            ...confirmed, phase: 'PRACTICING', revision: state.revision + 1,
-          }))
+          const practicing = { ...confirmed, phase: 'PRACTICING', revision: state.revision + 1 }
+          const updated = requireConfirmation || confirmed === state
+            ? queueConfirmedPlan(sessionId, practicing, message) : practicing
+          exploreId = updated.exploration?.exploreId ?? null
+          writeHarness.run(sessionId, conversationId, JSON.stringify(updated))
         }
         const metadata = decodeConversationPractice(db.prepare(`INSERT INTO conversation_practices
-          (id, session_id, conversation_id, message_id, title, timing, first_action, plan_json, started_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`)
+          (id, session_id, conversation_id, message_id, title, timing, first_action, plan_json, started_at, explore_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`)
           .get(`prac_${randomUUID()}`, sessionId, conversationId, messageId, message.plan?.title ?? title,
-            message.plan?.timing ?? timing, firstAction, message.plan ? JSON.stringify(message.plan) : null, Date.now()))
+            message.plan?.timing ?? timing, firstAction, message.plan ? JSON.stringify(message.plan) : null, Date.now(), exploreId))
         insertAgentPracticeDocument(sessionId, metadata)
         return loadAgentPractice(sessionId, metadata.id)
       })
@@ -720,6 +758,21 @@ export function createStore(databasePath = defaultDatabasePath()) {
             document.timing, firstAction, previous.plan_json, Date.now(), previous.id, saved.entry_json, previous.round_number + 1)
         insertAgentPracticeDocument(sessionId, decodeConversationPractice(started))
         return loadAgentPractice(sessionId, started.id)
+      })
+    },
+    preparePracticeReview(sessionId, id) {
+      return writeTransaction(() => {
+        const row = findPractice.get(sessionId, id)
+        if (!row || row.deleted) return null
+        const item = decodePractice(row)
+        if (item.status === 'ready') return null
+        if (!findConversationPractice.get(sessionId, id)) {
+          db.prepare(`INSERT INTO conversation_practices
+            (id, session_id, conversation_id, message_id, title, timing, first_action, started_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+            .run(id, sessionId, 'native:' + id, id, item.title, item.period ?? '', item.action, Date.parse(item.startedAt))
+        }
+        return loadAgentPractice(sessionId, id)
       })
     },
     getConversationPractice(sessionId, id) {
@@ -792,10 +845,15 @@ export function createStore(databasePath = defaultDatabasePath()) {
         return loadAgentPractice(sessionId, id)
       })
     },
-    saveConversationPracticeJournal(sessionId, id, feedbackRevision, review) {
+    saveConversationPracticeJournal(sessionId, id, feedbackRevision, review, finish = false) {
       db.exec('BEGIN IMMEDIATE')
       try {
         const practice = loadAgentPractice(sessionId, id)
+        if (finish && practice?.journalEntry && practice.feedbackRevision === feedbackRevision + 1 &&
+          practice.journalEntry.analysis === review.analysis && practice.journalEntry.next === review.next) {
+          db.exec('COMMIT')
+          return { practice, entry: practice.journalEntry }
+        }
         if (!practice || practice.feedbackRevision !== feedbackRevision || !practice.review) {
           db.exec('COMMIT')
           return { practice, entry: null }
@@ -814,10 +872,20 @@ export function createStore(databasePath = defaultDatabasePath()) {
           VALUES (?, ?, ?, ?, ?) ON CONFLICT(session_id, entry_id) DO UPDATE SET
           explore_id = excluded.explore_id, entry_json = excluded.entry_json`)
           .run(sessionId, id, confirmedReview.sources?.length ? practice.exploreId : null, JSON.stringify(entry), Date.now())
-        db.prepare('UPDATE conversation_practices SET review_json = ? WHERE session_id = ? AND id = ?')
-          .run(JSON.stringify(confirmedReview), sessionId, id)
+        const ending = finish && ['active', 'paused'].includes(practice.status)
+        if (ending) {
+          const row = findPractice.get(sessionId, id)
+          const document = JSON.parse(row.document_json)
+          document.status = 'ended'
+          document.endedAt = new Date().toISOString()
+          document.review = { attempted: '已记录实践反馈', result: '已确认复盘', next: review.next.slice(0, 200), summary: review.analysis }
+          updatePractice.run(row.revision + 1, 0, JSON.stringify(document), sessionId, id)
+        }
+        db.prepare('UPDATE conversation_practices SET review_json = ?, review_version = ? WHERE session_id = ? AND id = ?')
+          .run(JSON.stringify(confirmedReview), feedbackRevision + Number(ending), sessionId, id)
+        const updated = loadAgentPractice(sessionId, id)
         db.exec('COMMIT')
-        return { practice: { ...practice, review: confirmedReview }, entry }
+        return { practice: updated, entry }
       } catch (error) {
         try { db.exec('ROLLBACK') } catch {}
         throw error
