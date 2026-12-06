@@ -40,6 +40,7 @@ export type ConversationMessage<Role extends 'user' | 'assistant'> = {
   role: Role
   content: string
   createdAt: string
+  sources?: { sourceId: string; title: string; url: string }[]
 }
 
 export type ConversationTurn = {
@@ -49,6 +50,23 @@ export type ConversationTurn = {
   userMessage: ConversationMessage<'user'>
   assistantMessage: ConversationMessage<'assistant'>
 }
+
+export type AgentMemory = {
+  id: string
+  type: 'goal' | 'preference' | 'constraint' | 'experience' | 'feedback'
+  topic: string
+  content: string
+  sourceMessageId: string
+  createdAt: number
+  updatedAt: number
+}
+
+export type AgentMemoryChange = Pick<AgentMemory, 'type' | 'topic' | 'content'> & {
+  key: string
+  replacesId?: string
+}
+
+export type AgentSummary = Record<'goal' | 'discussed' | 'attempts' | 'feedback' | 'openQuestions' | 'nextSteps', string>
 
 export type Store = {
   path: string
@@ -69,9 +87,17 @@ export type Store = {
   failExploration(input: { id: string; leaseToken: string; message: string; now?: number }): boolean
   addJournalEntry(input: { sessionId: string; entryId?: string; exploreId?: string | null; entry: Record<string, string>; now?: number }): string
   listJournal(sessionId: string): Record<string, string>[]
+  getAgentSummary(sessionId: string, conversationId: string): { throughPosition: number; data: AgentSummary } | null
+  getAgentSummaryWork(sessionId: string, conversationId: string, afterPosition: number): (ConversationTurn & { position: number })[]
+  saveAgentSummary(sessionId: string, conversationId: string, throughPosition: number, previousPosition: number, summary: AgentSummary): boolean
+  getAgentMemoryEpoch(sessionId: string): number
+  listAgentMemories(sessionId: string, limit?: number): AgentMemory[]
+  saveAgentMemories(sessionId: string, requestId: string, messageId: string, expectedEpoch: number, memories: AgentMemoryChange[]): Pick<AgentMemory, 'id' | 'type' | 'topic' | 'content'>[]
+  clearAgentMemories(sessionId: string): number
+  stageAgentMessage(sessionId: string, requestId: string, conversationId: string | undefined, message: ConversationMessage<'user'>): { completed: ConversationTurn } | { pending: ConversationMessage<'user'> }
   getConversationTurn(sessionId: string, requestId: string): ConversationTurn | null
   listConversationTurns(sessionId: string, conversationId: string, limit?: number): ConversationTurn[]
-  appendConversationTurn(input: { sessionId: string; previousMessageId: string | null; turn: ConversationTurn }): ConversationTurn
+  appendConversationTurn(input: { sessionId: string; previousMessageId: string | null; turn: ConversationTurn; agent?: boolean }): ConversationTurn
 }
 
 export function defaultDatabasePath(env?: Record<string, string | undefined>): string

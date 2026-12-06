@@ -55,6 +55,16 @@ KANSHAN_CARD_MODEL_JSON_SCHEMA=true
 
 V6.1 文字对话使用 `GET/POST /api/conversation`，契约见根目录 [API.md](../API.md#v61-文字对话)。本地联调只需启动 API、设置服务端 `ZHIHU_ACCESS_SECRET`，并使用支持上下文的 `ZHIHU_ZHIDA_MODEL`（默认 `zhida-fast-1p5`）。对话直接调用知乎直答，上游失败返回错误，`ZHIHU_ZHIDA_MODE` 仅作用于交换分析。对话记录随现有 SQLite 数据库保存，API 启动时自动执行新增表迁移。
 
+## 基础 Agent 联调
+
+在后端 `.env.local` 设置 `KANSHAN_AGENT_ENABLED=true`，并配置可用的 `ZHIHU_ACCESS_SECRET` 和 `KANSHAN_CARD_MODEL_BASE_URL`、`KANSHAN_CARD_MODEL_API_KEY`、`KANSHAN_CARD_MODEL_ID`。Agent 复用已有的 OpenAI 兼容 JSON 模型客户端；知乎搜索仍由开放平台提供。重启后端后，从现有 H5 首页的文字聊天输入发送消息，或运行：
+
+```bash
+node scripts/agent-chat.mjs http://127.0.0.1:8787
+```
+
+CLI 的 `/new` 在同一匿名用户下开启新会话，`/history` 恢复当前会话，`/memories` 查看长期记忆，`/clear` 清除本会话身份下的长期记忆。CLI 退出后不保留 Cookie。开发模式会输出不含 Cookie 的诊断信息。知识卡 Worker 继续独立运行，聊天 Agent 无需等待它。
+
 手账保存可带 `entryId`、`exploreId` 与 `usedCardIds`。前端应在重试时复用 `entryId`，保存成功后使用服务端返回的 `entry` 更新列表。服务端会从本轮探索记录补入原回答地址和引用卡片快照，旧条目仍可读取。交换分析可带 `attemptedAction`，将用户实际尝试的方法一并交给知乎直答。
 
 `npm run worker` 与 `npm run db:init` 会读取 `.env.local`，因此 API 和 worker 会使用同一个 `KANSHAN_DB_PATH`。部署环境应直接注入环境变量并为数据库目录挂载持久卷。

@@ -54,6 +54,49 @@ CREATE INDEX IF NOT EXISTS conversation_turns_history_idx
 PRAGMA user_version = 3;
 `
 
+const schemaV4 = `
+CREATE TABLE agent_summaries (
+  session_id TEXT NOT NULL,
+  conversation_id TEXT NOT NULL,
+  through_position INTEGER NOT NULL,
+  summary_json TEXT NOT NULL,
+  PRIMARY KEY(session_id, conversation_id)
+);
+CREATE TABLE agent_memories (
+  session_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  memory_key TEXT NOT NULL,
+  type TEXT NOT NULL CHECK (type IN ('goal', 'preference', 'constraint', 'experience', 'feedback')),
+  topic TEXT NOT NULL,
+  content TEXT NOT NULL,
+  source_message_id TEXT NOT NULL,
+  source_position INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY(session_id, id),
+  UNIQUE(session_id, memory_key)
+);
+CREATE INDEX agent_memories_recent_idx ON agent_memories(session_id, source_position DESC);
+CREATE TABLE agent_memory_epochs (
+  session_id TEXT PRIMARY KEY,
+  epoch INTEGER NOT NULL
+);
+PRAGMA user_version = 4;
+`
+
+const schemaV5 = `
+CREATE TABLE agent_pending_turns (
+  session_id TEXT NOT NULL,
+  request_id TEXT NOT NULL,
+  conversation_id TEXT,
+  user_message_json TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  PRIMARY KEY(session_id, request_id)
+);
+CREATE INDEX agent_pending_turns_expiry_idx ON agent_pending_turns(expires_at);
+PRAGMA user_version = 5;
+`
+
 function decodeConversationTurn(row) {
   if (!row) return null
   return {
@@ -111,6 +154,8 @@ export function createStore(databasePath = defaultDatabasePath()) {
     if (version < 1) db.exec(`${schemaV1} PRAGMA user_version = 1;`)
     if (version < 2) db.exec(schemaV2)
     if (version < 3) db.exec(schemaV3)
+    if (version < 4) db.exec(schemaV4)
+    if (version < 5) db.exec(schemaV5)
     db.exec('COMMIT')
   } catch (error) {
     try { db.exec('ROLLBACK') } catch {}
@@ -124,6 +169,11 @@ export function createStore(databasePath = defaultDatabasePath()) {
   const findTurn = db.prepare('SELECT * FROM conversation_turns WHERE session_id = ? AND request_id = ?')
   const findRecentTurns = db.prepare(`SELECT * FROM conversation_turns
     WHERE session_id = ? AND conversation_id = ? ORDER BY position DESC LIMIT ?`)
+
+  const readMemoryEpoch = db.prepare('SELECT epoch FROM agent_memory_epochs WHERE session_id = ?')
+  const readSummary = db.prepare(`SELECT through_position AS throughPosition, summary_json
+    FROM agent_summaries WHERE session_id = ? AND conversation_id = ?`)
+  const getMemoryEpoch = sessionId => readMemoryEpoch.get(sessionId)?.epoch ?? 0
 
   return {
     path,
@@ -203,13 +253,124 @@ export function createStore(databasePath = defaultDatabasePath()) {
       return db.prepare('SELECT entry_json FROM journal_entries WHERE session_id = ? ORDER BY created_at DESC, rowid DESC')
         .all(sessionId).map(row => JSON.parse(row.entry_json))
     },
+    getAgentSummary(sessionId, conversationId) {
+      const row = readSummary.get(sessionId, conversationId)
+      return row ? { throughPosition: row.throughPosition, data: JSON.parse(row.summary_json) } : null
+    },
+    getAgentSummaryWork(sessionId, conversationId, afterPosition) {
+      return db.prepare(`SELECT * FROM conversation_turns
+        WHERE session_id = ? AND conversation_id = ? AND position > ?
+          AND position <= (SELECT position FROM conversation_turns
+            WHERE session_id = ? AND conversation_id = ? ORDER BY position DESC LIMIT 1 OFFSET 4)
+        ORDER BY position LIMIT 8`).all(sessionId, conversationId, afterPosition, sessionId, conversationId)
+        .map(row => ({ position: row.position, ...decodeConversationTurn(row) }))
+    },
+    saveAgentSummary(sessionId, conversationId, throughPosition, previousPosition, summary) {
+      const result = db.prepare(`INSERT INTO agent_summaries(session_id, conversation_id, through_position, summary_json)
+        SELECT ?, ?, ?, ?
+        WHERE EXISTS (SELECT 1 FROM conversation_turns WHERE session_id = ? AND conversation_id = ? AND position = ?)
+        ON CONFLICT(session_id, conversation_id) DO UPDATE SET
+          through_position = excluded.through_position, summary_json = excluded.summary_json
+        WHERE agent_summaries.through_position = ? AND excluded.through_position > agent_summaries.through_position`)
+        .run(sessionId, conversationId, throughPosition, JSON.stringify(summary), sessionId, conversationId, throughPosition, previousPosition)
+      return Number(result.changes) === 1
+    },
+    getAgentMemoryEpoch: getMemoryEpoch,
+    listAgentMemories(sessionId, limit = 100) {
+      return db.prepare(`SELECT id, type, topic, content, source_message_id AS sourceMessageId,
+        created_at AS createdAt, updated_at AS updatedAt
+        FROM agent_memories WHERE session_id = ? ORDER BY source_position DESC, id LIMIT ?`).all(sessionId, limit)
+    },
+    saveAgentMemories(sessionId, requestId, messageId, expectedEpoch, memories) {
+      if (!memories.length) return []
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        const row = findTurn.get(sessionId, requestId)
+        const turn = decodeConversationTurn(row)
+        const written = []
+        if (turn?.userMessage.messageId === messageId && getMemoryEpoch(sessionId) === expectedEpoch) {
+          const upsert = db.prepare(`INSERT INTO agent_memories
+            (session_id, id, memory_key, type, topic, content, source_message_id, source_position, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(session_id, memory_key) DO UPDATE SET
+            type = excluded.type, topic = excluded.topic, content = excluded.content,
+            source_message_id = excluded.source_message_id, source_position = excluded.source_position,
+            updated_at = excluded.updated_at
+            WHERE excluded.source_position > agent_memories.source_position
+              AND (excluded.content != agent_memories.content OR excluded.type != agent_memories.type)
+            RETURNING id, type, topic, content`)
+          const existingKey = db.prepare('SELECT memory_key FROM agent_memories WHERE session_id = ? AND id = ?')
+          const sameEvidence = db.prepare(`SELECT id, memory_key FROM agent_memories
+            WHERE session_id = ? AND type = ? AND content = ? ORDER BY source_position DESC LIMIT 1`)
+          const markRepeated = db.prepare(`UPDATE agent_memories SET source_position = ?
+            WHERE session_id = ? AND memory_key = ? AND source_position < ? AND content = ? AND type = ?`)
+          for (const memory of memories) {
+            const target = memory.replacesId ? existingKey.get(sessionId, memory.replacesId) : null
+            if (memory.replacesId && !target) continue
+            const duplicate = sameEvidence.get(sessionId, memory.type, memory.content)
+            const key = target?.memory_key ?? duplicate?.memory_key ?? memory.key
+            const now = Date.now()
+            const result = upsert.get(sessionId, randomUUID(), key, memory.type, memory.topic, memory.content,
+              messageId, row.position, now, now)
+            if (result) written.push(result)
+            else markRepeated.run(row.position, sessionId, key, row.position, memory.content, memory.type)
+          }
+          db.prepare(`DELETE FROM agent_memories WHERE session_id = ? AND id IN
+            (SELECT id FROM agent_memories WHERE session_id = ? ORDER BY source_position DESC, id LIMIT -1 OFFSET 100)`)
+            .run(sessionId, sessionId)
+        }
+        db.exec('COMMIT')
+        return written
+      } catch (error) {
+        try { db.exec('ROLLBACK') } catch {}
+        throw error
+      }
+    },
+    clearAgentMemories(sessionId) {
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        db.prepare(`INSERT INTO agent_memory_epochs(session_id, epoch) VALUES (?, 1)
+          ON CONFLICT(session_id) DO UPDATE SET epoch = epoch + 1`).run(sessionId)
+        const { changes } = db.prepare('DELETE FROM agent_memories WHERE session_id = ?').run(sessionId)
+        db.exec('COMMIT')
+        return Number(changes)
+      } catch (error) {
+        try { db.exec('ROLLBACK') } catch {}
+        throw error
+      }
+    },
+    stageAgentMessage(sessionId, requestId, conversationId, message) {
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        const now = Date.now()
+        db.prepare('DELETE FROM agent_pending_turns WHERE expires_at <= ?').run(now)
+        const completed = decodeConversationTurn(findTurn.get(sessionId, requestId))
+        if (completed) {
+          db.exec('COMMIT')
+          return { completed }
+        }
+        db.prepare(`INSERT INTO agent_pending_turns(session_id, request_id, conversation_id, user_message_json, expires_at)
+          VALUES (?, ?, ?, ?, ?) ON CONFLICT(session_id, request_id) DO NOTHING`)
+          .run(sessionId, requestId, conversationId ?? null, JSON.stringify(message), now + 15 * 60_000)
+        const row = db.prepare(`SELECT conversation_id, user_message_json FROM agent_pending_turns
+          WHERE session_id = ? AND request_id = ?`).get(sessionId, requestId)
+        const pending = JSON.parse(row.user_message_json)
+        if (row.conversation_id !== (conversationId ?? null) || pending.content !== message.content) {
+          throw attachCode(new Error('requestId 已用于另一条消息。'), 'REQUEST_CONFLICT')
+        }
+        db.exec('COMMIT')
+        return { pending }
+      } catch (error) {
+        try { db.exec('ROLLBACK') } catch {}
+        throw error
+      }
+    },
     getConversationTurn(sessionId, requestId) {
       return decodeConversationTurn(findTurn.get(sessionId, requestId))
     },
     listConversationTurns(sessionId, conversationId, limit = -1) {
       return findRecentTurns.all(sessionId, conversationId, limit).reverse().map(decodeConversationTurn)
     },
-    appendConversationTurn({ sessionId, previousMessageId, turn }) {
+    appendConversationTurn({ sessionId, previousMessageId, turn, agent = false }) {
       db.exec('BEGIN IMMEDIATE')
       try {
         const existing = decodeConversationTurn(findTurn.get(sessionId, turn.requestId))
@@ -226,6 +387,7 @@ export function createStore(databasePath = defaultDatabasePath()) {
           VALUES (?, ?, ?, ?, ?, ?)`)
           .run(sessionId, turn.conversationId, turn.requestId, Number(turn.startsConversation),
             JSON.stringify(turn.userMessage), JSON.stringify(turn.assistantMessage))
+        if (agent) db.prepare('DELETE FROM agent_pending_turns WHERE session_id = ? AND request_id = ?').run(sessionId, turn.requestId)
         db.exec('COMMIT')
         return turn
       } catch (error) {

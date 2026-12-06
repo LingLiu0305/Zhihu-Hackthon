@@ -38,6 +38,28 @@
 - 遇到网络或模型错误保留用户文本并提供重试。HTTP 404 时允许开始新对话，并保留待发文本。关闭聊天浮层时保留草稿、对话 ID 和阅读位置。
 - 体验验收可用「我想聊下雨天」接「你也喜欢这种声音吗？」来检查回复是否承接前文，并刷新确认两轮消息仍在。目标确认、知识检索、选卡和手账都独立于文字对话。
 
+### 基础 Agent MVP（开关启用时）
+
+服务端配置 `KANSHAN_AGENT_ENABLED=true` 后，现有文字入口按需调用真实知乎搜索，使用会话摘要和同一匿名用户的相关记忆生成回复。原 GET/POST 请求及响应字段继续可用。`assistantMessage.sources` 是可选的数组，每项包含 `sourceId`、`title`、`url`。其 URL 由服务端按本次知乎搜索结果映射。回复正文末尾也包含来源，兼容当前 H5 的文本气泡。后续前端可读取结构化字段并统一呈现引用。
+
+请求仍为 `POST /api/conversation`，配合同源匿名 Cookie。首轮示例：
+
+```json
+{"requestId":"learn-001","content":"如何用主动回忆提高学习效率？请参考知乎。"}
+```
+
+成功响应 `data.assistantMessage` 的来源字段形状如下，其中 URL 仅为结构示意，实际由搜索返回：
+
+```json
+{"sources":[{"sourceId":"src_123","title":"来源标题","url":"https://www.zhihu.com/question/123/answer/456"}]}
+```
+
+- 继续对话时传入上轮的 `conversationId`。在相同 Cookie 下省略它即可新建对话并复用相关长期记忆。
+- `GET /api/conversation/memory` 返回当前 Cookie 下的 `{ memories: [...] }`。条目含 `id`、`type`、`topic`、`content`、`sourceMessageId`、`createdAt` 和 `updatedAt`。时间为 Unix 毫秒。
+- `DELETE /api/conversation/memory` 删除当前匿名用户的长期记忆，返回 `{"deleted":1}`。历史消息与会话摘要仍保留，旧会话仍可按其原有上下文继续对话。
+- 仅在 Next.js 开发模式下对新提交发送 `X-Kanshan-Agent-Debug: 1`，可在 `data.debug` 查看匿名标签、检索状态与词条、候选来源、实际选择的记忆、写入的记忆、摘要状态及模型调用耗时。重放仍返回原回答和来源。生产响应无调试字段。
+- 搜索失败或无结果时，回复说明检索状态且不附虚构来源。模型失败时返回既有结构化错误，未完成消息不进入 GET 历史。同一条消息超时后使用原 `requestId` 重试。
+
 ## 双方确认的目标契约
 
 ### 1. `POST /api/goal` — 确认共同目标

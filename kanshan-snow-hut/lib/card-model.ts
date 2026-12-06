@@ -42,6 +42,7 @@ export class CardModelError extends Error {
 export type CardModelOptions = {
   env?: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -87,8 +88,14 @@ function parseContent(content: string): unknown {
   }
 }
 
-export async function requestCardModelJson(
+export function requestCardModelJson(messages: ZhidaMessage[], options: CardModelOptions = {}) {
+  return requestStructuredModelJson(messages, "kanshan_knowledge_cards", CARD_SCHEMA, options);
+}
+
+export async function requestStructuredModelJson(
   messages: ZhidaMessage[],
+  name: string,
+  schema: object,
   options: CardModelOptions = {},
 ): Promise<unknown> {
   const env = options.env ?? process.env;
@@ -108,7 +115,7 @@ export async function requestCardModelJson(
   if (jsonSchemaEnabled) {
     body.response_format = {
       type: "json_schema",
-      json_schema: { name: "kanshan_knowledge_cards", strict: true, schema: CARD_SCHEMA },
+      json_schema: { name, strict: true, schema },
     };
   }
 
@@ -123,7 +130,9 @@ export async function requestCardModelJson(
       body: JSON.stringify(body),
       cache: "no-store",
       redirect: "error",
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: options.signal
+        ? AbortSignal.any([options.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
+        : AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch (error) {
     const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");

@@ -20,6 +20,9 @@ const dbPath = join(temp, 'test.sqlite')
 process.env.KANSHAN_DB_PATH = dbPath
 process.env.ZHIHU_ACCESS_SECRET = 'test-secret'
 process.env.ZHIHU_ZHIDA_MODEL = 'zhida-fast-1p5'
+process.env.KANSHAN_CARD_MODEL_API_KEY = 'test-model-key'
+process.env.KANSHAN_CARD_MODEL_BASE_URL = 'https://agent-model.example/v1'
+process.env.KANSHAN_CARD_MODEL_ID = 'test-model'
 let handlers
 let routeStore
 test.before(async () => {
@@ -141,4 +144,221 @@ test('concurrent follow-ups do not commit replies based on stale history', async
   const history = await data(await handlers.GET(request(null, { cookie, conversationId: first.conversationId })))
   assert.equal(history.messages.length, 4)
   assert.equal(history.messages.at(-1).content, '先回复 A。')
+})
+
+test('Agent looks up external knowledge and persists only citations from the search response', async t => {
+  process.env.KANSHAN_AGENT_ENABLED = 'true'
+  t.after(() => delete process.env.KANSHAN_AGENT_ENABLED)
+  const cookie = await sessionCookie()
+  const sourceUrl = 'https://www.zhihu.com/question/42/answer/81'
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (String(url).includes('zhihu_search')) {
+      assert.equal(new URL(url).searchParams.get('Query'), '学习 主动回忆')
+      return Response.json({ Code: 0, Data: { Items: [
+        { Title: '主动回忆的经验', Url: sourceUrl, ContentText: '闭卷回忆，再核对原文。' },
+      ] } })
+    }
+    const { messages } = JSON.parse(options.body)
+    if (messages[0].content.includes('提取长期记忆')) return modelReply('{"memories":[]}')
+    if (messages[0].content.includes('检索决策')) {
+      return modelReply(JSON.stringify({ query: '学习 主动回忆', memories: [] }))
+    }
+    assert.match(JSON.stringify(messages), /闭卷回忆/)
+    return modelReply(JSON.stringify({ answer: '可以先试闭卷回忆。', sourceNumbers: [1, 99] }))
+  })
+
+  const reply = await data(await handlers.POST(request({ requestId: 'agent-source', content: '如何提高学习效率？' }, { cookie })))
+  assert.deepEqual(reply.assistantMessage.sources.map(source => source.url), [sourceUrl])
+  const restored = await data(await handlers.GET(request(null, { cookie, conversationId: reply.conversationId })))
+  assert.deepEqual(restored.messages[1].sources, reply.assistantMessage.sources)
+})
+
+test('Agent persists user-stated memory and reuses it across conversations with the same cookie', async t => {
+  process.env.KANSHAN_AGENT_ENABLED = 'true'
+  t.after(() => delete process.env.KANSHAN_AGENT_ENABLED)
+  const a = await sessionCookie()
+  const b = await sessionCookie()
+  const evidence = '25分钟对我来说太长了'
+  const plans = []
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { messages } = JSON.parse(options.body)
+    const input = JSON.parse(messages[1].content)
+    if (messages[0].content.includes('检索决策')) {
+      plans.push(input)
+      return modelReply(JSON.stringify({ query: null, memoryNumbers: input.content.startsWith('要考试') ? [1] : [] }))
+    }
+    if (messages[0].content.includes('提取长期记忆')) {
+      return modelReply(JSON.stringify({
+        memories: input.content.includes(evidence) ? [
+          { type: 'feedback', topic: '学习效率', key: '专注时长', evidence },
+          { type: 'preference', topic: '运动', key: '偏好', evidence: '我喜欢游泳' },
+        ] : [],
+      }))
+    }
+    if (input.content.startsWith('要考试') && input.memories.length) {
+      return modelReply(JSON.stringify({ answer: '可以先试一段短于25分钟的复习。', sourceNumbers: [] }))
+    }
+    return modelReply(JSON.stringify({ answer: '我们可以试一个小步骤。', sourceNumbers: [] }))
+  })
+
+  const first = await data(await handlers.POST(request({ requestId: 'memory', content: `我试过番茄工作法，${evidence}。` }, { cookie: a })))
+  const reopened = createStore(dbPath)
+  try {
+    const memories = reopened.listAgentMemories(a.split('=')[1])
+    assert.equal(memories.length, 1)
+    assert.equal(memories[0].content, evidence)
+    assert.equal(memories[0].sourceMessageId, first.userMessage.messageId)
+  } finally {
+    reopened.close()
+  }
+  for (const cookie of [a, b]) {
+    const fresh = await data(await handlers.POST(request({ requestId: 'exam', content: '要考试了，帮我做个复习计划。' }, { cookie })))
+    assert.notEqual(fresh.conversationId, first.conversationId)
+    assert.equal(fresh.assistantMessage.content.includes('短于25分钟'), cookie === a)
+  }
+  assert.deepEqual(plans.at(-1).memories, [])
+})
+
+test('Agent rolls older turns into a summary while preserving the complete conversation', async t => {
+  process.env.KANSHAN_AGENT_ENABLED = 'true'
+  t.after(() => delete process.env.KANSHAN_AGENT_ENABLED)
+  const cookie = await sessionCookie()
+  let summaryCalls = 0
+  let lastInput
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { messages } = JSON.parse(options.body)
+    const input = JSON.parse(messages[1].content)
+    if (messages[0].content.includes('提取长期记忆')) return modelReply('{"memories":[]}')
+    if (messages[0].content.includes('滚动摘要')) {
+      summaryCalls++
+      assert.equal(input.messages.length, 8)
+      return modelReply(JSON.stringify({
+        goal: '准备蓝色手账', discussed: '', attempts: '', feedback: '', openQuestions: '', nextSteps: '',
+      }))
+    }
+    if (messages[0].content.includes('检索决策')) {
+      return modelReply(JSON.stringify({ query: null, memoryNumbers: [], memories: [] }))
+    }
+    lastInput = input
+    return modelReply(JSON.stringify({ answer: '收到。', sourceNumbers: [] }))
+  })
+  let conversationId
+  for (let index = 1; index <= 9; index++) {
+    const turn = await data(await handlers.POST(request({
+      requestId: `summary-${index}`, content: `第 ${index} 轮，蓝色手账。`, conversationId,
+    }, { cookie })))
+    conversationId = turn.conversationId
+  }
+  assert.equal(summaryCalls, 1)
+  assert.equal(lastInput.summary.goal, '准备蓝色手账')
+  assert.equal(lastInput.context.length, 10)
+  assert.equal((await data(await handlers.GET(request(null, { cookie, conversationId })))).messages.length, 18)
+})
+
+test('Agent retains successful replies when search or memory writes fail', async t => {
+  process.env.KANSHAN_AGENT_ENABLED = 'true'
+  t.after(() => delete process.env.KANSHAN_AGENT_ENABLED)
+  const cookie = await sessionCookie()
+  const warn = t.mock.method(console, 'warn', () => {})
+  t.mock.method(routeStore, 'saveAgentMemories', () => { throw new Error('sqlite unavailable') })
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (String(url).includes('zhihu_search')) return new Response(null, { status: 503 })
+    const { messages } = JSON.parse(options.body)
+    if (messages[0].content.includes('提取长期记忆')) return modelReply('{"memories":[]}')
+    if (messages[0].content.includes('检索决策')) {
+      return modelReply(JSON.stringify({ query: '复习计划', memories: [] }))
+    }
+    return modelReply(JSON.stringify({ answer: '一般可先做自测。https://www.zhihu.com/question/999', sourceNumbers: [1] }))
+  })
+  const turn = await data(await handlers.POST(request({ requestId: 'degraded', content: '怎么复习？' }, { cookie })))
+  assert.deepEqual(turn.assistantMessage.sources, [])
+  assert.match(turn.assistantMessage.content, /检索暂时不可用/)
+  assert.doesNotMatch(turn.assistantMessage.content, /zhihu\.com/)
+  assert.equal(warn.mock.callCount(), 1)
+  assert.equal((await data(await handlers.GET(request(null, { cookie, conversationId: turn.conversationId })))).messages.length, 2)
+})
+
+test('Agent allows scoped correction and clearing of long-term memories', async t => {
+  process.env.KANSHAN_AGENT_ENABLED = 'true'
+  t.after(() => delete process.env.KANSHAN_AGENT_ENABLED)
+  const cookie = await sessionCookie()
+  const other = await sessionCookie()
+  const memoryRoute = await import('../app/api/conversation/memory/route.ts')
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { messages } = JSON.parse(options.body)
+    const input = JSON.parse(messages[1].content)
+    if (messages[0].content.includes('检索决策')) return modelReply('{"query":null,"memoryNumbers":[]}')
+    if (messages[0].content.includes('提取长期记忆')) {
+      return modelReply(JSON.stringify({ memories: [
+        { type: 'feedback', topic: '学习', key: '专注', evidence: input.content,
+          ...(input.content.includes('30分钟') && input.memories.length ? { replacesNumber: 1 } : {}) },
+      ] }))
+    }
+    return modelReply(JSON.stringify({ answer: '收到。', sourceNumbers: [] }))
+  })
+  for (const [requestId, content] of [
+    ['old', '番茄工作法25分钟对我太长。'],
+    ['new', '我现在可以专注30分钟了。'],
+    ['repeat', '我现在可以专注30分钟了。'],
+  ]) await data(await handlers.POST(request({ requestId, content }, { cookie })))
+  const req = (method, value) => new Request('http://localhost/api/conversation/memory', {
+    method, headers: { cookie: value },
+  })
+  const list = await data(memoryRoute.GET(req('GET', cookie)))
+  assert.equal(list.memories.length, 1)
+  assert.equal(list.memories[0].content, '我现在可以专注30分钟了。')
+  assert.equal((await data(memoryRoute.DELETE(req('DELETE', other)))).deleted, 0)
+  assert.equal((await data(memoryRoute.DELETE(req('DELETE', cookie)))).deleted, 1)
+  assert.deepEqual((await data(memoryRoute.GET(req('GET', cookie)))).memories, [])
+})
+
+test('Agent model timeout keeps a retryable pending user message without exposing a partial turn', async t => {
+  process.env.KANSHAN_AGENT_ENABLED = 'true'
+  t.after(() => delete process.env.KANSHAN_AGENT_ENABLED)
+  const cookie = await sessionCookie()
+  const model = t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { messages } = JSON.parse(options.body)
+    if (messages[0].content.includes('检索决策')) return modelReply('{"query":null,"memoryNumbers":[]}')
+    if (messages[0].content.includes('提取长期记忆')) return modelReply('{"memories":[]}')
+    return modelReply('{"answer":"现在可以继续聊。","sourceNumbers":[]}')
+  })
+  const first = await data(await handlers.POST(request({ requestId: 'seed', content: '你好' }, { cookie })))
+  const body = { requestId: 'timeout', conversationId: first.conversationId, content: '我们继续聊。' }
+  model.mock.mockImplementationOnce(async () => { throw new DOMException('timed out', 'TimeoutError') })
+  const timedOut = await handlers.POST(request(body, { cookie }))
+  assert.equal(timedOut.status, 504)
+  assert.equal((await timedOut.json()).error.code, 'RETRIEVE_FAILED')
+  const historyRequest = () => request(null, { cookie, conversationId: first.conversationId })
+  assert.equal((await data(await handlers.GET(historyRequest()))).messages.length, 2)
+  assert.equal((await handlers.POST(request({ ...body, content: '不同内容' }, { cookie }))).status, 409)
+  const retried = await data(await handlers.POST(request(body, { cookie })))
+  assert.equal((await data(await handlers.GET(historyRequest()))).messages.at(-1).messageId, retried.assistantMessage.messageId)
+})
+
+test('Agent diagnostics require an explicit header and are excluded in production', async t => {
+  const oldMode = process.env.NODE_ENV
+  process.env.KANSHAN_AGENT_ENABLED = 'true'
+  t.after(() => {
+    delete process.env.KANSHAN_AGENT_ENABLED
+    if (oldMode === undefined) delete process.env.NODE_ENV
+    else process.env.NODE_ENV = oldMode
+  })
+  const cookie = await sessionCookie()
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { messages } = JSON.parse(options.body)
+    if (messages[0].content.includes('检索决策')) return modelReply('{"query":null,"memoryNumbers":[]}')
+    return modelReply('{"answer":"你好。","sourceNumbers":[]}')
+  })
+  for (const mode of ['development', 'production']) {
+    process.env.NODE_ENV = mode
+    const req = request({ requestId: mode, content: '你好' }, { cookie })
+    req.headers.set('X-Kanshan-Agent-Debug', '1')
+    const result = await data(await handlers.POST(req))
+    if (mode === 'production') assert.equal(result.debug, undefined)
+    else {
+      assert.equal(result.debug.retrieval, 'skipped')
+      assert.equal(result.debug.memoryUpdateFailed, false)
+      assert.notEqual(result.debug.userLabel, cookie.split('=')[1])
+    }
+  }
 })
