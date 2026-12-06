@@ -647,3 +647,154 @@ test('the main practice API and chat practice share an ID, actions, and an appen
   const latest = (await data(await native.GET(req('practices', 'GET')))).practices[0]
   assert.deepEqual(latest.records.map(record => record.text), ['新版雪屋保存的第一条反馈', 'Agent 补记的一条反馈'])
 })
+
+test('E01/E09 initial habit request cannot persist an unapproved model plan', async t => {
+  process.env.KANSHAN_AGENT_ENABLED = 'true'
+  t.after(() => delete process.env.KANSHAN_AGENT_ENABLED)
+  const cookie = await sessionCookie()
+  const plan = { title: '早睡计划', timing: '', followUp: '', sections: [
+    { title: '行动', steps: [{ label: '关屏', detail: '十一点关屏。' }] },
+  ] }
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { messages } = JSON.parse(options.body)
+    if (messages[0].content.includes('检索决策')) return modelReply('{"query":null,"memoryNumbers":[]}')
+    if (messages[0].content.includes('提取长期记忆')) return modelReply('{"memories":[]}')
+    return modelReply(JSON.stringify({ answer: '我给你做了一份计划。', sourceNumbers: [], action: 'generate_plan', facts: [], plan }))
+  })
+  const turn = await data(await handlers.POST(request({ requestId: 'harness-unapproved', content: '我想戒掉熬夜' }, { cookie })))
+  assert.equal(turn.assistantMessage.plan, undefined)
+  const restored = await data(await handlers.GET(request(null, { cookie, conversationId: turn.conversationId })))
+  assert.equal(restored.harness.phase, 'DISCOVERY')
+  assert.equal(restored.harness.version, null)
+  assert.equal(restored.messages[1].plan, undefined)
+  const practice = await import('../app/api/conversation/practice/route.ts')
+  const start = new Request('http://localhost/api/conversation/practice', {
+    method: 'POST', headers: { cookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ conversationId: turn.conversationId, messageId: turn.assistantMessage.messageId, firstAction: '十一点关屏。' }),
+  })
+  assert.equal((await practice.POST(start)).status, 404)
+  assert.deepEqual(routeStore.listConversationPractices(cookie.split('=')[1]), [])
+})
+
+test('E02–E08/E11/E12 proposal, revision, confirmation, restart, and practice are scoped and durable', async t => {
+  process.env.KANSHAN_AGENT_ENABLED = 'true'
+  t.after(() => delete process.env.KANSHAN_AGENT_ENABLED)
+  const cookie = await sessionCookie()
+  const other = await sessionCookie()
+  const practice = await import('../app/api/conversation/practice/route.ts')
+  const base = { title: '三晚阅读', timing: '三晚', followUp: '', sections: [
+    { title: '今晚', steps: [
+      { label: '选书', detail: '先把书放在枕边。' },
+      { label: '阅读', detail: '读两页。' },
+      { label: '收尾', detail: '把书放回床头。' },
+    ] },
+  ] }
+  const changed = structuredClone(base)
+  changed.title = '模型擅自改标题'
+  changed.sections[0].steps[0].detail = '模型擅自改第一步'
+  changed.sections[0].steps[1].detail = '只读一页，不计时。'
+
+  const cases = [
+    { input: '帮我做一个三晚阅读计划', action: 'generate_plan', plan: base, phase: 'PLAN_REVIEW', track: 'direct' },
+    { input: '我想晚上读书', action: 'ask_question', facts: [{ kind: 'goal', quote: '想晚上读书' }], phase: 'DISCOVERY' },
+    { input: '晚上只有十分钟', action: 'propose_plan', facts: [{ kind: 'constraint', quote: '只有十分钟' }], phase: 'PROPOSAL' },
+    { input: '不用了，先聊聊', action: 'reply', phase: 'DISCOVERY' },
+    { input: '我想晚上读书，但只有十分钟', action: 'propose_plan', facts: [
+      { kind: 'goal', quote: '想晚上读书' }, { kind: 'constraint', quote: '只有十分钟' },
+    ], phase: 'PROPOSAL' },
+    { input: '一起制定', action: 'generate_plan', plan: base, phase: 'PLAN_REVIEW' },
+    { input: '我想一起改改这份计划', action: 'ask_question', phase: 'PLAN_REVIEW' },
+    { input: '把第二步改成只读一页，不计时', action: 'revise_plan', plan: changed, phase: 'PLAN_REVIEW' },
+  ]
+  let example
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { messages } = JSON.parse(options.body)
+    if (messages[0].content.includes('检索决策')) return modelReply('{"query":null,"memoryNumbers":[]}')
+    if (messages[0].content.includes('提取长期记忆')) return modelReply('{"memories":[]}')
+    const context = JSON.parse(messages[1].content)
+    assert.equal(context.content, example.input)
+    assert.ok(context.allowedActions.includes(example.action))
+    return modelReply(JSON.stringify({
+      answer: '测试模型回应', sourceNumbers: [], facts: example.facts || [],
+      action: example.action, plan: example.plan ?? null,
+    }))
+  })
+
+  let conversationId
+  let v1
+  let v2
+  for (const [i, item] of cases.entries()) {
+    example = item
+    const result = await data(await handlers.POST(request({
+      requestId: 'harness-sequence-' + i, conversationId, content: item.input,
+    }, { cookie })))
+    assert.equal(result.harness.phase, item.phase)
+    assert.equal(Boolean(result.assistantMessage.plan), Boolean(item.plan))
+    if (item.track === 'direct') continue
+    conversationId = result.conversationId
+    if (item.plan === base) v1 = result.assistantMessage.planVersion
+    if (item.input.includes('想一起改改')) assert.deepEqual(result.harness.version, v1)
+    if (item.plan === changed) {
+      v2 = result.assistantMessage.planVersion
+      const rendered = result.assistantMessage.plan
+      assert.equal(rendered.title, base.title)
+      assert.deepEqual(rendered.sections[0].steps, [
+        base.sections[0].steps[0], changed.sections[0].steps[1], base.sections[0].steps[2],
+      ])
+    }
+    if (item.input.includes('不用了')) assert.deepEqual(result.harness.facts, {})
+  }
+  assert.equal(v1.number, 1)
+  assert.equal(v2.number, 2)
+  assert.equal(v2.planId, v1.planId)
+  assert.equal(v2.parentVersionId, v1.versionId)
+
+  const version = { conversationId, versionId: v2.versionId }
+  const make = (value, identity = cookie) => new Request('http://localhost/api/conversation/practice', {
+    method: 'POST', headers: { cookie: identity, 'Content-Type': 'application/json' }, body: JSON.stringify(value),
+  })
+  const confirm = { ...version, action: 'confirm_plan' }
+  const start = { ...version, firstAction: '只读一页，不计时。' }
+  assert.equal((await practice.POST(make(confirm, other))).status, 404)
+  assert.equal((await practice.POST(make({ ...confirm, versionId: v1.versionId }))).status, 409)
+  assert.equal((await practice.POST(make(start))).status, 409)
+  const confirmed = await data(await practice.POST(make(confirm)))
+  assert.equal(confirmed.harness.confirmedVersionId, v2.versionId)
+  const reopened = createStore(dbPath)
+  try {
+    const sessionId = cookie.split('=')[1]
+    assert.equal(reopened.getHarness(sessionId, conversationId).confirmedVersionId, v2.versionId)
+    assert.deepEqual(reopened.getPlanVersion(sessionId, conversationId, v1.versionId).plan, base)
+  } finally { reopened.close() }
+  const restored = await data(handlers.GET(request(null, { cookie, conversationId })))
+  assert.equal(restored.harness.phase, 'PLAN_REVIEW')
+  assert.equal(restored.harness.confirmedVersionId, v2.versionId)
+  assert.equal((await practice.POST(make(start, other))).status, 404)
+  const [first, retry] = await Promise.all([practice.POST(make(start)).then(data), practice.POST(make(start)).then(data)])
+  assert.equal(first.practice.id, retry.practice.id)
+  assert.equal(first.practice.planVersion.versionId, v2.versionId)
+  assert.equal(first.practice.plan.sections[0].steps[1].detail, changed.sections[0].steps[1].detail)
+  assert.equal((await data(handlers.GET(request(null, { cookie, conversationId })))).harness.phase, 'PRACTICING')
+})
+
+test('E10 invalid structured action is retryable and cannot change an existing conversation', async t => {
+  process.env.KANSHAN_AGENT_ENABLED = 'true'
+  t.after(() => delete process.env.KANSHAN_AGENT_ENABLED)
+  const cookie = await sessionCookie()
+  let invalid = false
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { messages } = JSON.parse(options.body)
+    if (messages[0].content.includes('检索决策')) return modelReply('{"query":null,"memoryNumbers":[]}')
+    if (messages[0].content.includes('提取长期记忆')) return modelReply('{"memories":[]}')
+    return modelReply(JSON.stringify({ answer: '测试回复', action: invalid ? 'start_practice' : 'reply', facts: [], sourceNumbers: [], plan: null }))
+  })
+  const first = await data(await handlers.POST(request({ requestId: 'invalid-seed', content: '我想再聊聊' }, { cookie })))
+  const next = { conversationId: first.conversationId, requestId: 'invalid-action', content: '继续聊刚才说的事情' }
+  invalid = true
+  assert.equal((await handlers.POST(request(next, { cookie }))).status, 502)
+  const history = await data(handlers.GET(request(null, { cookie, conversationId: first.conversationId })))
+  assert.deepEqual(history.harness, first.harness)
+  assert.equal(history.messages.length, 2)
+  invalid = false
+  assert.equal((await data(await handlers.POST(request(next, { cookie })))).harness.revision, first.harness.revision + 1)
+})

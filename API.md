@@ -274,3 +274,13 @@ HTTP 错误或统一包 `ok: false` 时前端显示 `error.message`；错误码�
 - 匿名会话 Cookie 有效期 30 天；SQLite 按会话隔离探索和手账。服务重启后数据保留，匿名会话无法访问其他会话的探索或手账。
 - 前端在请求前保存 requestId 和目标，取得 exploreId 后保存恢复指针；重新打开页面会先初始化手账会话，再恢复探索轮询。页面关闭不取消服务端 worker。
 - SQLite 需要 Node 24 长驻 API、worker 和共同持久卷。部署使用短生命周期函数或临时文件系统时，当前方案不能提供持久化保证。
+
+## Agent Harness V0.1
+
+Agent 开关启用时，已创建会话的聊天 GET/POST 成功响应可包含 `harness`，含 `phase`、`revision`、`facts`、`version`、`confirmedVersionId`。阶段包括 `DISCOVERY`、`PROPOSAL`、`PLAN_REVIEW`、`PRACTICING`。`facts` 保存可从用户消息逐字核实的证据及消息 ID。客户端按服务端阶段渲染操作。
+
+- 用户同意邀请或明确要求直接出计划时，助手消息可包含原有 `plan` 和新增的 `planVersion`。其字段为 `planId`、`versionId`、`number`、`parentVersionId`、`sourceMessageId`。V1 的消息 ID 即计划 ID，各版本的消息 ID 即版本 ID。改版追加新消息，保留旧版本。
+- `POST /api/conversation/practice` 支持 `{"action":"confirm_plan","conversationId":"…","versionId":"…"}`，返回当前 `harness`。确认只接受当前版本，可重复调用。
+- 确认后，向同一路径提交 `{"conversationId":"…","versionId":"…","firstAction":"…"}` 创建实践。重复开始返回同一实践。版本过期或尚未确认返回 `409 PLAN_VERSION_CONFLICT`，他人版本返回 404。既有客户端使用 `messageId` 提交开始时，当前受控计划的确认和创建同一事务提交；旧会话兼容路径继续可用。
+- SQLite v11 仅新增 `agent_harness`。原聊天、实践、探索、手账继续使用原表。旧会话读取默认初始阶段，历史计划仍按原契约读取。
+- 开发环境通过 `x-kanshan-agent-debug: 1` 查看建议行为、执行行为、阶段、版本、拦截原因、检索状态、来源 ID、记忆 ID 和模型耗时。诊断不返回原始检索词或记忆正文。

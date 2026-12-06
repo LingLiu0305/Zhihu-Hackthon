@@ -591,3 +591,11 @@ body { background: #07162d; color: var(--ks-color-text); }
   .panel-heading { min-height: 58px; padding-right: 12px; padding-left: 14px; }
   .panel-content { padding-right: 14px; padding-left: 14px; }
 }
+
+.practice-companion { background: #f8f6ee; overflow-wrap: anywhere; }
+.practice-companion blockquote {
+  margin: 8px 0 12px;
+  padding-left: 10px;
+  border-left: 2px solid #b4a88a;
+  white-space: pre-wrap;
+}

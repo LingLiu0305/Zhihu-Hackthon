@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { generateChatPracticeReview, saveChatPracticeJournal } from '../services/conversation.js'
 import PracticeSources from './PracticeSources.jsx'
 
-export default function ChatPracticeReview({ practice, disabled, onJournalSaved }) {
+export default function ChatPracticeReview({ practice, disabled, headingRef, onJournalSaved }) {
   const [draft, setDraft] = useState(practice.review)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
@@ -36,8 +36,9 @@ export default function ChatPracticeReview({ practice, disabled, onJournalSaved 
 
   return (
     <form className="flow-card chat-practice-form" onSubmit={submit}>
-      <h2>这次复盘</h2>
+      <h2 ref={headingRef} tabIndex={-1}>这次复盘</h2>
       {draft && <>
+        <p>看看这份复盘和你的感受对不对得上。下次想试的做法可以先改，再存进手帐。</p>
         <label htmlFor="practice-analysis">这次发现</label>
         <textarea id="practice-analysis" rows={3} maxLength={800} value={draft.analysis} disabled={Boolean(busy) || disabled}
           onChange={event => setDraft({ ...draft, analysis: event.target.value })} />

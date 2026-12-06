@@ -8,6 +8,9 @@ function respond(request: Request, action: (sessionId: string) => Response) {
   try {
     return attachSessionHeaders(action(session.id), session);
   } catch (error) {
+    if (isRecord(error) && error.code === "PLAN_VERSION_CONFLICT") {
+      return attachSessionHeaders(apiFailure(error.code, "请刷新对话并确认当前的计划版本。", 409), session);
+    }
     if (isRecord(error) && error.code === "PRACTICE_STATE_CONFLICT") {
       return attachSessionHeaders(apiFailure(error.code, "当前实践状态无法新增反馈。", 409), session);
     }
@@ -51,14 +54,24 @@ export async function POST(request: Request) {
       return practiceResponse(store.startNextConversationPractice(sessionId, previousPracticeId, firstAction));
     }
     const conversationId = isRecord(body) ? field(body.conversationId, 64) : "";
-    const messageId = isRecord(body) ? field(body.messageId, 64) : "";
+    const versionId = isRecord(body) ? field(body.versionId, 64) : "";
+    const legacyMessageId = isRecord(body) ? field(body.messageId, 64) : "";
+    if (isRecord(body) && body.versionId !== undefined && (!versionId || (legacyMessageId && legacyMessageId !== versionId))) {
+      return apiFailure("BAD_REQUEST", "计划版本与消息编号不匹配。");
+    }
+    if (isRecord(body) && body.action === "confirm_plan") {
+      if (!conversationId || !versionId) return apiFailure("BAD_REQUEST", "请选择具体的计划版本。");
+      const harness = store.confirmPlan(sessionId, conversationId, versionId);
+      return harness ? apiSuccess({ harness }) : apiFailure("PLAN_NOT_FOUND", "找不到这条计划。", 404);
+    }
+    const messageId = versionId || legacyMessageId;
     const firstAction = isRecord(body) ? field(body.firstAction, 300) : "";
     if (!isRecord(body) || !conversationId || !messageId || !firstAction) {
       return apiFailure("BAD_REQUEST", "请选择一条计划，并填写 1–300 字的第一步。");
     }
 
     const practice = store.startConversationPractice({
-      sessionId, conversationId, messageId, firstAction,
+      sessionId, conversationId, messageId, firstAction, requireConfirmation: Boolean(versionId),
       title: field(body.title, 56) || "聊天实践",
       timing: field(body.timing, 48),
     });

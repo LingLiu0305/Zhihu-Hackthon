@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { USE_MOCK } from '../services/api.js'
-import { listChatPracticeJournal } from '../services/conversation.js'
+import { confirmChatPlan, listChatPracticeJournal } from '../services/conversation.js'
 import ConversationPlanCard from '../components/ConversationPlanCard.jsx'
 import { ChatPracticeDetail, ChatPracticeStart } from '../components/ChatPractice.jsx'
 import PracticeSources from '../components/PracticeSources.jsx'
+import PracticeCompanion from '../components/PracticeCompanion.jsx'
+import { practiceCompanion } from '../practiceCompanion.js'
 import { Button, Card, Composer, Field, Sheet, Tabs } from './ui.jsx'
 import { PlanFields, PracticeDetail, PracticeList, ReviewPage, SharePage, shareLabels } from './PracticePages.jsx'
 import useConversation, { useStoredState } from './useConversation.js'
@@ -42,10 +44,14 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
   const [ordinary, setOrdinary] = useState(false)
   const [toast, setToast] = useState('')
   const [agentJournal, setAgentJournal] = useState([])
+  const [planConfirming, setPlanConfirming] = useState(false)
+  const planConfirmation = useRef(null)
+  useEffect(() => {
+    return () => { planConfirmation.current?.abort() }
+  }, [])
   const [agentJournalError, setAgentJournalError] = useState('')
   const [sourceInput, setSourceInput] = useState('')
   const [sourceNotes, saveSourceNotes] = useStoredState('snowhouse-1205-user-excerpts', {})
-  const [dismissedQuestion, setDismissedQuestion] = useState(null)
   const [feedbackCandidate, setFeedbackCandidate] = useState('')
   const [feedbackPracticeId, setFeedbackPracticeId] = useState('')
   const [recordSaved, setRecordSaved] = useState(false)
@@ -80,6 +86,8 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
   const normalThread = {
     messages: remoteConversation.state.conversation.messages,
     conversationId: remoteConversation.state.conversation.conversationId,
+    harness: remoteConversation.state.conversation.harness,
+    setHarness: remoteConversation.setHarness,
     input: remoteConversation.state.conversation.draft,
     write: remoteConversation.setDraft,
     ready: remoteStatus.status === 'ready' || remoteStatus.status === 'send_error',
@@ -90,7 +98,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     status: remoteStatus.status,
     errorCode: remoteStatus.errorCode,
     missing: remoteStatus.errorCode === 'CONVERSATION_NOT_FOUND',
-    send: (_context, retry = Boolean(remotePending)) => remoteConversation.send(undefined, retry),
+    send: (_context, retry = Boolean(remotePending), text) => remoteConversation.send(text, retry),
     reload: () => remoteConversation.openConversation(true),
     startNew: remoteConversation.newConversation,
     readScrollTop: remoteConversation.state.conversation.readScrollTop,
@@ -170,14 +178,40 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     }
   }, [thread.messages.length, name, page.anchor, page.key])
 
-  function startPlan(message, conversationId) {
-    if (!conversationId) return
-    const { plan } = message
+  async function startPlan(message) {
+    const { conversationId } = thread
+    if (!conversationId || planConfirmation.current) return
+    const { plan, planVersion } = message
+    if (planVersion && thread.harness?.confirmedVersionId !== planVersion.versionId) {
+      const controller = new AbortController()
+      planConfirmation.current = controller
+      setPlanConfirming(true)
+      try {
+        const confirmed = await confirmChatPlan(conversationId, planVersion.versionId, controller.signal)
+        if (controller.signal.aborted) return
+        thread.setHarness(conversationId, confirmed)
+      } catch (error) {
+        if (!controller.signal.aborted) setToast(error.message)
+        return
+      } finally {
+        planConfirmation.current = null
+        if (!controller.signal.aborted) setPlanConfirming(false)
+      }
+    }
     const first = plan.sections[0].steps[0]
     go('agent-start', { draft: {
       conversationId, messageId: message.messageId, title: plan.title, timing: plan.timing,
+      ...(planVersion && { versionId: planVersion.versionId }),
       firstAction: [first.label, first.detail].filter(Boolean).join('：').slice(0, 300),
     } })
+  }
+
+  function promptPlanReply(text) {
+    if (thread.input.trim()) {
+      document.querySelector('.wf-composer textarea')?.focus()
+      return
+    }
+    thread.send('', false, text)
   }
 
   function addRound(entry) {
@@ -331,6 +365,9 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
   const questions = notebook.questions.filter(question => !question.archived)
   const lastUser = thread.messages.findLast(message => message.role === 'user')
   const questionText = lastUser ? displayMessage(lastUser.content, scopedChat) : ''
+  const canSaveQuestion = Boolean(questionText.trim() && !thread.pending && !thread.sending && !thread.error
+    && thread.messages.at(-1)?.role === 'assistant'
+    && !notebook.questions.some(question => question.text === questionText.trim()))
   const recordablePractices = notebook.practices.filter(practice => ['active', 'paused'].includes(practice.status))
   const sourceKey = source?.id || source?.url
   function sendMessage() {
@@ -413,18 +450,27 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
         </Card>}
         {thread.loading && <p role="status">正在恢复这段对话…</p>}
         {!thread.loading && !thread.messages.length && !thread.pending && <p className="wf-bubble">想到什么，都可以和我说。</p>}
-        {thread.messages.map(message => <article key={message.messageId} id={'wf-message-' + message.messageId} className={'wf-bubble ' + (message.role === 'user' ? 'from-user' : '') + (message.plan ? ' wf-plan-bubble' : '')}>
+        {thread.messages.map(message => {
+          const currentPlan = message.planVersion && thread.harness?.phase === 'PLAN_REVIEW' &&
+            thread.harness.version?.versionId === message.planVersion.versionId
+          return <article key={message.messageId} id={'wf-message-' + message.messageId} className={'wf-bubble ' + (message.role === 'user' ? 'from-user' : '') + (message.plan ? ' wf-plan-bubble' : '')}>
           {message.content && <div>{message.role === 'user' ? displayMessage(message.content, scopedChat) : message.content}</div>}
-          {message.plan && <ConversationPlanCard plan={message.plan}
-            onStart={!PRACTICES_USE_MOCK && (scopedChat ? practiceThread : normalThread).conversationId
-              ? () => startPlan(message, (scopedChat ? practiceThread : normalThread).conversationId)
-              : undefined}/>}
+          {message.plan && <ConversationPlanCard plan={message.plan} version={message.planVersion}
+            confirmed={thread.harness?.confirmedVersionId === message.planVersion?.versionId}
+            busy={planConfirming || thread.sending || Boolean(thread.pending)}
+            onStart={!PRACTICES_USE_MOCK && thread.conversationId && (!message.planVersion || currentPlan) ? () => startPlan(message) : undefined}
+            onRevise={currentPlan ? () => promptPlanReply('我想一起改改这份计划') : undefined}/>}
           {message.sources?.length > 0 && <details className="message-sources">
             <summary>知乎来源（{message.sources.length}）</summary>
             <ul>{message.sources.map(source => <li key={source.sourceId}><a href={source.url}
               target="_blank" rel="noopener noreferrer">{source.title}</a></li>)}</ul>
           </details>}
-        </article>)}
+          </article>
+        })}
+        {thread.harness?.phase === 'PROPOSAL' && !thread.pending && !thread.sending && <div className="wf-actions">
+          <Button onClick={() => promptPlanReply('一起制定')}>一起制定计划</Button>
+          <Button onClick={() => promptPlanReply('先聊聊')}>先聊聊</Button>
+        </div>}
         {thread.pending && !thread.messages.some(message => message.messageId === thread.pending.optimisticId) &&
           <p className="wf-bubble from-user">{thread.pending.displayContent || thread.pending.content}</p>}
         {thread.sending && !thread.loading && <p role="status">看山正在回复…</p>}
@@ -434,13 +480,6 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
           else if (thread.ready) thread.send('', true)
           else thread.reload()
         }}>{thread.missing || thread.errorCode === 'REQUEST_CONFLICT' ? '保留原文并开始新聊' : thread.ready ? '用原请求重试' : '重试加载'}</Button></p>}
-        {lastUser && dismissedQuestion !== lastUser.messageId && !candidate && /[？?]|怎么|如何|想试/.test(questionText)
-          && !notebook.questions.some(question => question.text === questionText) && <Card>
-            <h2>要把这个话题留下吗？</h2>
-            <p>{questionText}</p>
-            <Button onClick={() => setCandidate(questionText)}>整理为我的问题</Button>
-            <Button onClick={() => setDismissedQuestion(lastUser.messageId)}>先继续聊</Button>
-          </Card>}
         {candidate && <Card><h2>要把它整理成一个问题吗？</h2>
           <Field label="问题" value={candidate} onChange={event => setCandidate(event.target.value)}/>
           <Button onClick={() => {
@@ -448,8 +487,8 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
             const question = { id: newId(), text: candidate.trim() }
             const persisted = save(previous => ({ ...previous, questions: [question, ...previous.questions] }))
             if (!persisted) { setToast('问题未保存；内容仍留在编辑框。'); return }
-            setCandidate(''); setDismissedQuestion(lastUser?.messageId); setToast('已放入我的背包。')
-          }}>确认问题</Button><Button onClick={() => { setCandidate(''); setDismissedQuestion(lastUser?.messageId) }}>先继续聊</Button>
+            setCandidate(''); setToast('已放入我的背包。')
+          }}>确认问题</Button><Button onClick={() => setCandidate('')}>先继续聊</Button>
         </Card>}
         {lastUser && !feedbackCandidate && recordablePractices.length > 0 &&
           !recordablePractices.some(practice => practice.records.some(record => record.sourceMessageId === lastUser.messageId)) &&
@@ -521,7 +560,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
                 const persisted = save(previous => ({ ...previous, questions: previous.questions.map(entry => entry.id === question.id ? { ...entry, archived: true } : entry) }))
                 setToast(persisted ? '问题已归档' : '归档未保存，请重试。')
               } })}>管理问题</Button></Card>)}
-            {lastUser && /[？?]|怎么|如何|想试/.test(questionText) && !notebook.questions.some(question => question.text === questionText) && <Card>
+            {canSaveQuestion && /[？?]|怎么|如何|想试/.test(questionText) && <Card>
               <h2>{questionText}</h2><small className="wf-tag">待整理</small>
               <Button onClick={() => { setCandidate(questionText); chat() }}>确认为问题</Button>
             </Card>}
@@ -566,7 +605,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     case 'agent-practice':
       contents = <>
         <Button onClick={() => { remotePractices.reload(); go('practice', { id }) }}>在我的实践里打开</Button>
-        <ChatPracticeDetail key={id} id={id} initialPractice={page.initialPractice}
+        <ChatPracticeDetail key={id} id={id} initialPractice={page.initialPractice} focusReview={page.focusReview}
           onJournalSaved={entry => go('agent-entry', { entry })}/>
       </>
       break
@@ -579,6 +618,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
           <p><strong>实际反馈</strong><br/>{entry.tried}</p>
           <p><strong>看山的复盘</strong><br/>{entry.analysis}</p>
           <p><strong>下次想试</strong><br/>{entry.next}</p>
+          <p>想再试的话，可以把这一步带到下一轮，开始前也能改成自己的做法。</p>
           <PracticeSources sources={entry.sources}/>
           <Button primary onClick={() => addRound(entry)}>按这个调整再试一次</Button>
         </Card>
@@ -586,12 +626,16 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
       break
     case 'practice':
       if (item) {
+        const companion = practiceCompanion({ status: item.status, action: item.action, feedback: item.records.at(-1)?.text })
+        const nativeAdjustment = companion?.action === 'review' && !item.agentLinked
         contents = <>
-          {item.agentLinked && <Card>
-            <h3>和看山一起回顾</h3>
-            <p>{item.records.length ? '看山可以根据你刚记下的情况，陪你想想下一步怎么调整。' : '做完第一步后，记下实际发生的事，再和看山一起回顾。'}</p>
-            <Button onClick={() => go('agent-practice', { id })}>探索知乎并请看山复盘</Button>
-          </Card>}
+          {companion && <PracticeCompanion prompt={nativeAdjustment ? { ...companion, label: '结合这条记录调整' } : companion} onContinue={() => {
+            if (companion.action === 'record') go('record', { id })
+            else if (nativeAdjustment) go('follow', { id })
+            else go('agent-practice', { id, focusReview: true })
+          }}/>}
+          {item.agentLinked && item.status === 'ended' &&
+            <Button onClick={() => go('agent-practice', { id })}>查看看山的复盘</Button>}
           <PracticeDetail item={item} go={go} edit={edit} openChat={chat} confirm={setSheet} live={!PRACTICES_USE_MOCK} onEdit={() => go('plan', { id })} remove={() => {
           const undo = revision => {
             back()
@@ -620,7 +664,10 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
         {recordSaved && <p role="status">记录已保存</p>}
         <Field label="记下一点真实情况" multiline value={item.recordDraft} onChange={event => { setRecordSaved(false); editLocal({ recordDraft: event.target.value }) }}/>
         <small>写一项观察、感受或困难就好。</small><p><Button onClick={() => chat({ id })}>也可以和看山说说</Button></p></>
-      actions = recordSaved ? footer(<Button primary onClick={back}>返回这次实践</Button>) : footer(<><Button primary disabled={!item.recordDraft.trim()} onClick={() => {
+      actions = recordSaved ? footer(<>
+        {item.agentLinked && <Button primary onClick={() => go('agent-practice', { id, focusReview: true }, true)}>带着这条记录去复盘</Button>}
+        <Button primary={!item.agentLinked} onClick={back}>返回这次实践</Button>
+      </>) : footer(<><Button primary disabled={!item.recordDraft.trim()} onClick={() => {
         const record = { id: newId(), text: item.recordDraft.trim(), time: new Date().toISOString(), version: item.versions.length + 1 }
         edit(previous => ({ ...appendRecord(previous, record), recordDraft: '', careDeferredUntil: 0 }), () => setRecordSaved(true))
       }}>保存这条记录</Button><Button onClick={leave}>返回，先保留草稿</Button></>)
@@ -713,6 +760,10 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     <Button onClick={() => { setSheet(null); legacy('chat') }}>演示看山采风</Button>
   </> })
   const chatMenu = () => setSheet({ title: '这次交流', extra: <>
+    {canSaveQuestion && <Button onClick={() => {
+      setSheet(null)
+      setCandidate(questionText)
+    }}>整理为我的问题</Button>}
     <Button disabled>重新生成上一条看山回复</Button>
     <small>当前对话接口暂未提供重新生成。</small>
     <Button onClick={() => setSheet(null)}>关闭菜单，继续聊天</Button>

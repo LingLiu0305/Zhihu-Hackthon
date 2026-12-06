@@ -35,6 +35,7 @@ const saved = readSaved()
 export const initialConversationState = {
   conversation: {
     conversationId: saved.conversationId,
+    harness: null,
     messages: saved.sessions[saved.conversationId || NEW_SESSION]?.pending
       ? [{ messageId: saved.sessions[saved.conversationId || NEW_SESSION].pending.optimisticId, role: 'user', content: saved.sessions[saved.conversationId || NEW_SESSION].pending.content, createdAt: new Date().toISOString(), pending: true }]
       : [],
@@ -70,6 +71,10 @@ export function conversationReducer(state, action) {
         sessions: remember(state.sessions, key === NEW_SESSION ? null : key, action.value, state.conversation.readScrollTop, draftRevision),
       }
     }
+    case 'harness':
+      if (state.conversation.conversationId !== action.conversationId ||
+        (state.conversation.harness?.revision ?? 0) > action.harness.revision) return state
+      return { ...state, conversation: { ...state.conversation, harness: action.harness } }
     case 'scroll': return {
       ...state,
       conversation: { ...state.conversation, readScrollTop: action.value },
@@ -90,7 +95,7 @@ export function conversationReducer(state, action) {
       const sessions = remember(state.sessions, action.conversationId, nextSession.draft, nextSession.readScrollTop, nextSession.draftRevision || 0, pending)
       return {
         ...state,
-        conversation: { conversationId: action.conversationId, messages, draft: nextSession.draft, draftRevision: nextSession.draftRevision || 0, readScrollTop: nextSession.readScrollTop },
+        conversation: { conversationId: action.conversationId, harness: action.harness, messages, draft: nextSession.draft, draftRevision: nextSession.draftRevision || 0, readScrollTop: nextSession.readScrollTop },
         sessions,
         conversationStatus: pending
           ? { status: action.confirmPending === false ? 'send_error' : 'confirming', error: action.confirmPending === false ? action.error || '\u4e0a\u4e00\u6761\u6d88\u606f\u5c1a\u672a\u786e\u8ba4\uff0c\u53ef\u7528\u539f\u8bf7\u6c42\u91cd\u8bd5\u3002' : null, errorCode: action.code || null, pendingMessage: pending }
@@ -107,7 +112,7 @@ export function conversationReducer(state, action) {
       const next = sessions[NEW_SESSION]
       return {
         ...state,
-        conversation: { conversationId: null, messages: [], draft: next.draft, draftRevision: next.draftRevision, readScrollTop: next.readScrollTop },
+        conversation: { conversationId: null, harness: null, messages: [], draft: next.draft, draftRevision: next.draftRevision, readScrollTop: next.readScrollTop },
         sessions,
         conversationStatus: { status: 'idle', error: null, errorCode: null, pendingMessage: null },
       }
@@ -139,7 +144,7 @@ export function conversationReducer(state, action) {
       if (action.wasFirstTurn && sessions[NEW_SESSION]) sessions[NEW_SESSION] = { ...sessions[NEW_SESSION], pending: null }
       return {
         ...state,
-        conversation: { ...state.conversation, conversationId: action.conversationId, messages: nextMessages, draft, draftRevision },
+        conversation: { ...state.conversation, conversationId: action.conversationId, harness: action.harness, messages: nextMessages, draft, draftRevision },
         sessions,
         conversationStatus: { status: 'ready', error: null, errorCode: null, pendingMessage: null },
       }
@@ -188,7 +193,7 @@ export function useConversation() {
       if (requestGeneration !== generation.current) return
       const sessionKey = conversationId || NEW_SESSION
       const pending = state.sessions[sessionKey]?.pending || state.conversationStatus.pendingMessage
-      dispatch({ type: 'restore-success', conversationId: data.conversationId, messages: data.messages })
+      dispatch({ type: 'restore-success', conversationId: data.conversationId, messages: data.messages, harness: data.harness })
       if (!pending) return
       await sendRequest(pending, requestGeneration, requestController, true)
     } catch (error) {
@@ -211,7 +216,7 @@ export function useConversation() {
       const response = await postConversation({ requestId: pending.requestId, content: pending.content, conversationId: pending.conversationId, signal: requestController.signal })
       if (requestGeneration !== generation.current) return
       dispatch({
-        type: 'send-success', conversationId: response.conversationId,
+        type: 'send-success', conversationId: response.conversationId, harness: response.harness,
         userMessage: response.userMessage, assistantMessage: response.assistantMessage,
         optimisticId: pending.optimisticId, draftSnapshot: pending.draftSnapshot, draftRevision: pending.draftRevision,
         wasFirstTurn: !pending.conversationId,
@@ -222,7 +227,7 @@ export function useConversation() {
         try {
           const latest = await getConversation(pending.conversationId, { signal: requestController.signal })
           if (requestGeneration !== generation.current) return
-          dispatch({ type: 'restore-success', conversationId: latest.conversationId, messages: latest.messages, confirmPending: false, error: '\u5bf9\u8bdd\u5386\u53f2\u5df2\u5237\u65b0\uff0c\u8bf7\u786e\u8ba4\u540e\u91cd\u8bd5\u539f\u6d88\u606f\u3002', code: error.code })
+          dispatch({ type: 'restore-success', conversationId: latest.conversationId, messages: latest.messages, harness: latest.harness, confirmPending: false, error: '\u5bf9\u8bdd\u5386\u53f2\u5df2\u5237\u65b0\uff0c\u8bf7\u786e\u8ba4\u540e\u91cd\u8bd5\u539f\u6d88\u606f\u3002', code: error.code })
         } catch (refreshError) {
           if (requestGeneration !== generation.current || requestController.signal.aborted) return
           dispatch({ type: 'send-failure', error: '\u5237\u65b0\u5bf9\u8bdd\u5386\u53f2\u5931\u8d25\uff1a' + refreshError.message, code: refreshError.code, pending })
@@ -268,5 +273,6 @@ export function useConversation() {
     await sendRequest(request, requestGeneration, requestController)
   }, [openConversation, sendRequest, state.conversation.draft, state.conversation.draftRevision, state.conversation.conversationId, state.conversationStatus])
 
-  return { state, setDraft, setReadScrollTop, send, openConversation, newConversation }
+  const setHarness = useCallback((conversationId, harness) => dispatch({ type: 'harness', conversationId, harness }), [])
+  return { state, setHarness, setDraft, setReadScrollTop, send, openConversation, newConversation }
 }

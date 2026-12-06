@@ -128,6 +128,13 @@ export async function getChatPractice(id, signal) {
   return data.practice
 }
 
+export async function confirmChatPlan(conversationId, versionId, signal) {
+  const { harness } = await request(practicePath, {
+    method: 'POST', signal, body: JSON.stringify({ action: 'confirm_plan', conversationId, versionId }),
+  })
+  return harness
+}
+
 export async function startChatPractice(input, signal) {
   const data = await request(practicePath, { signal, method: 'POST', body: JSON.stringify(input) })
   return data.practice

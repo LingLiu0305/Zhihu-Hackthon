@@ -203,6 +203,16 @@ const allowedPracticeTransitions = {
   ended: ['ended'],
 }
 
+const schemaV11 = `
+CREATE TABLE IF NOT EXISTS agent_harness (
+  session_id TEXT NOT NULL,
+  conversation_id TEXT NOT NULL,
+  state_json TEXT NOT NULL,
+  PRIMARY KEY(session_id, conversation_id)
+);
+PRAGMA user_version = 11;
+`;
+
 function includesHistory(previous, next) {
   return next.length >= previous.length &&
     previous.every((item, index) => isDeepStrictEqual(item, next[index]))
@@ -311,6 +321,7 @@ export function createStore(databasePath = defaultDatabasePath()) {
     if (version < 8) db.exec(schemaV8)
     if (version < 9) db.exec(schemaV9)
     if (version < 10) db.exec(schemaV10)
+    if (version < 11) db.exec(schemaV11)
     db.exec('COMMIT')
   } catch (error) {
     try { db.exec('ROLLBACK') } catch {}
@@ -359,6 +370,7 @@ export function createStore(databasePath = defaultDatabasePath()) {
     const feedbackRevision = metadata.feedback_revision + practice.revision
     return {
       ...result,
+      planVersion: getPlanVersion(sessionId, result.conversationId, result.messageId)?.planVersion,
       title: document.title,
       firstAction: document.action,
       timing: document.period ?? result.timing,
@@ -376,6 +388,33 @@ export function createStore(databasePath = defaultDatabasePath()) {
       id: practice.id, title: practice.title, action: practice.firstAction, period: practice.timing,
       status: 'active', records: [], versions: [], startedAt: new Date(practice.startedAt).toISOString(),
     }), practice.startedAt)
+  }
+
+  const findHarness = db.prepare('SELECT state_json FROM agent_harness WHERE session_id = ? AND conversation_id = ?')
+  const writeHarness = db.prepare(`INSERT INTO agent_harness(session_id, conversation_id, state_json) VALUES (?, ?, ?)
+    ON CONFLICT(session_id, conversation_id) DO UPDATE SET state_json = excluded.state_json`)
+  const findPlanMessage = db.prepare(`SELECT assistant_message_json FROM conversation_turns
+    WHERE session_id = ? AND conversation_id = ? AND json_extract(assistant_message_json, '$.messageId') = ?
+`)
+  const findRootPractice = db.prepare(`SELECT * FROM conversation_practices
+    WHERE session_id = ? AND conversation_id = ? AND message_id = ? AND previous_practice_id IS NULL`)
+
+  function getHarness(sessionId, conversationId) {
+    const row = findHarness.get(sessionId, conversationId)
+    return row ? JSON.parse(row.state_json) : null
+  }
+
+  function getPlanVersion(sessionId, conversationId, versionId) {
+    const row = findPlanMessage.get(sessionId, conversationId, versionId)
+    return row ? JSON.parse(row.assistant_message_json) : null
+  }
+
+  function confirmVersion(state, versionId) {
+    if (!state || state.phase !== 'PLAN_REVIEW' || state.version?.versionId !== versionId) {
+      throw attachCode(new Error('计划版本已过期'), 'PLAN_VERSION_CONFLICT')
+    }
+    return state.confirmedVersionId === versionId ? state
+      : { ...state, confirmedVersionId: versionId, revision: state.revision + 1 }
   }
 
   const findTurn = db.prepare('SELECT * FROM conversation_turns WHERE session_id = ? AND request_id = ?')
@@ -622,21 +661,42 @@ export function createStore(databasePath = defaultDatabasePath()) {
         throw error
       }
     },
-    startConversationPractice({ sessionId, conversationId, messageId, title, timing, firstAction }) {
+    getHarness,
+    getPlanVersion,
+    confirmPlan(sessionId, conversationId, versionId) {
       return writeTransaction(() => {
-        db.prepare(`INSERT INTO conversation_practices
-        (id, session_id, conversation_id, message_id, title, timing, first_action, plan_json, started_at)
-        SELECT ?, session_id, conversation_id, ?,
-          COALESCE(json_extract(assistant_message_json, '$.plan.title'), ?),
-          COALESCE(json_extract(assistant_message_json, '$.plan.timing'), ?),
-          ?, json_extract(assistant_message_json, '$.plan'), ?
-        FROM conversation_turns WHERE session_id = ? AND conversation_id = ?
-          AND json_extract(assistant_message_json, '$.messageId') = ?
-        ON CONFLICT(session_id, conversation_id, message_id) WHERE previous_practice_id IS NULL DO NOTHING`)
-        .run(`prac_${randomUUID()}`, messageId, title, timing, firstAction, Date.now(), sessionId, conversationId, messageId)
-        const metadata = decodeConversationPractice(db.prepare(`SELECT * FROM conversation_practices
-        WHERE session_id = ? AND conversation_id = ? AND message_id = ? AND previous_practice_id IS NULL`).get(sessionId, conversationId, messageId))
-        if (!metadata) return null
+        const message = getPlanVersion(sessionId, conversationId, versionId)
+        if (!message?.planVersion) return null
+        const state = getHarness(sessionId, conversationId)
+        if (state?.phase === 'PRACTICING' && state.confirmedVersionId === versionId) return state
+        const confirmed = confirmVersion(state, versionId)
+        if (confirmed !== state) writeHarness.run(sessionId, conversationId, JSON.stringify(confirmed))
+        return confirmed
+      })
+    },
+    startConversationPractice({ sessionId, conversationId, messageId, title, timing, firstAction, requireConfirmation }) {
+      return writeTransaction(() => {
+        const message = getPlanVersion(sessionId, conversationId, messageId)
+        if (!message) return null
+        const started = findRootPractice.get(sessionId, conversationId, messageId)
+        if (started) return loadAgentPractice(sessionId, started.id)
+        const state = getHarness(sessionId, conversationId)
+        if (!message.plan && (state || requireConfirmation)) return null
+        if (requireConfirmation && !message.planVersion) return null
+        if (message.planVersion) {
+          if (requireConfirmation && state?.confirmedVersionId !== messageId) {
+            throw attachCode(new Error('请先确认当前计划版本'), 'PLAN_VERSION_CONFLICT')
+          }
+          const confirmed = confirmVersion(state, messageId)
+          writeHarness.run(sessionId, conversationId, JSON.stringify({
+            ...confirmed, phase: 'PRACTICING', revision: state.revision + 1,
+          }))
+        }
+        const metadata = decodeConversationPractice(db.prepare(`INSERT INTO conversation_practices
+          (id, session_id, conversation_id, message_id, title, timing, first_action, plan_json, started_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`)
+          .get(`prac_${randomUUID()}`, sessionId, conversationId, messageId, message.plan?.title ?? title,
+            message.plan?.timing ?? timing, firstAction, message.plan ? JSON.stringify(message.plan) : null, Date.now()))
         insertAgentPracticeDocument(sessionId, metadata)
         return loadAgentPractice(sessionId, metadata.id)
       })
@@ -769,7 +829,7 @@ export function createStore(databasePath = defaultDatabasePath()) {
     listConversationTurns(sessionId, conversationId, limit = -1) {
       return findRecentTurns.all(sessionId, conversationId, limit).reverse().map(decodeConversationTurn)
     },
-    appendConversationTurn({ sessionId, previousMessageId, turn, agent = false }) {
+    appendConversationTurn({ sessionId, previousMessageId, turn, agent = false, harness }) {
       db.exec('BEGIN IMMEDIATE')
       try {
         const existing = decodeConversationTurn(findTurn.get(sessionId, turn.requestId))
@@ -780,6 +840,13 @@ export function createStore(databasePath = defaultDatabasePath()) {
         const latest = decodeConversationTurn(findRecentTurns.get(sessionId, turn.conversationId, 1))
         if ((latest?.assistantMessage.messageId ?? null) !== previousMessageId) {
           throw attachCode(new Error('对话已有新的回复，请刷新对话后重试。'), 'CONVERSATION_CHANGED')
+        }
+        if (harness) {
+          const current = getHarness(sessionId, turn.conversationId)
+          if ((current?.revision ?? 0) + 1 !== harness.revision) {
+            throw attachCode(new Error('对话阶段已更新，请刷新后重试。'), 'CONVERSATION_CHANGED')
+          }
+          writeHarness.run(sessionId, turn.conversationId, JSON.stringify(harness))
         }
         db.prepare(`INSERT INTO conversation_turns
           (session_id, conversation_id, request_id, starts_conversation, user_message_json, assistant_message_json)

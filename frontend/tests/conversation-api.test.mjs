@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { normalizeConversationPlan } from '../src/services/conversationPlan.js'
 import { getConversation, postConversation } from '../src/services/conversation.js'
 
 test('empty non-JSON conversation response keeps a concise retryable error', async () => {
@@ -60,4 +61,11 @@ test('restoring a text-only study plan extracts schedules while keeping surround
   assert.deepEqual(reply.plan.sections[1].steps[0], { label: '考前一周', detail: '重点练真题。' })
   assert.equal(reply.content, '先从短时专注开始。')
   assert.equal(reply.plan.followUp, '你考哪门科目？可以再细化每天的安排。')
+})
+
+test('a harness text reply cannot be converted to an unapproved plan card', async () => {
+  const text = '**习惯计划**\n1. 先放下手机\n2. 关灯'
+  const converted = normalizeConversationPlan({ role: 'assistant', content: text, harnessAction: 'reply' })
+  assert.equal(converted.plan, undefined)
+  assert.equal(converted.content, text)
 })

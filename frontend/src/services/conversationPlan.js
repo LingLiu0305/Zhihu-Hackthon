@@ -50,6 +50,7 @@ export function normalizeConversationPlan(message) {
       && section.steps.every(step => typeof step?.label === 'string' && typeof step.detail === 'string'))) {
     return { ...message, content: cleanInline(message.content) }
   }
+  if (message.harnessAction) return plan ? { ...message, plan: undefined } : message
   const legacy = parseLegacyPlan(message.content)
   return legacy ? { ...message, ...legacy } : plan ? { ...message, plan: undefined } : message
 }

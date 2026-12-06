@@ -44,12 +44,30 @@ export type ConversationPlan = {
   sections: { title: string; steps: { label: string; detail: string }[] }[]
 }
 
+export type PlanVersion = {
+  planId: string
+  versionId: string
+  number: number
+  parentVersionId: string | null
+  sourceMessageId: string
+}
+
+export type HarnessState = {
+  phase: 'DISCOVERY' | 'PROPOSAL' | 'PLAN_REVIEW' | 'PRACTICING'
+  revision: number
+  facts: Partial<Record<'goal' | 'constraint' | 'firstStep', { quote: string; messageId: string }>>
+  version: PlanVersion | null
+  confirmedVersionId: string | null
+}
+
 export type ConversationMessage<Role extends 'user' | 'assistant'> = {
   messageId: string
   role: Role
   content: string
   createdAt: string
   plan?: ConversationPlan
+  planVersion?: PlanVersion
+  harnessAction?: string
   sources?: { sourceId: string; title: string; url: string }[]
 }
 
@@ -109,6 +127,7 @@ export type ConversationPractice = {
   round: number
   previousPracticeId: string | null
   previous: PracticeJournalEntry | null
+  planVersion?: PlanVersion
 }
 
 export type Store = {
@@ -141,8 +160,11 @@ export type Store = {
   saveAgentMemories(sessionId: string, requestId: string, messageId: string, expectedEpoch: number, memories: AgentMemoryChange[]): Pick<AgentMemory, 'id' | 'type' | 'topic' | 'content'>[]
   clearAgentMemories(sessionId: string): number
   stageAgentMessage(sessionId: string, requestId: string, conversationId: string | undefined, message: ConversationMessage<'user'>): { completed: ConversationTurn } | { pending: ConversationMessage<'user'> }
+  getHarness(sessionId: string, conversationId: string): HarnessState | null
+  getPlanVersion(sessionId: string, conversationId: string, versionId: string): ConversationMessage<'assistant'> | null
+  confirmPlan(sessionId: string, conversationId: string, versionId: string): HarnessState | null
   startConversationPractice(input: Pick<ConversationPractice, 'conversationId' | 'messageId' | 'title' | 'timing' | 'firstAction'> & {
-    sessionId: string
+    sessionId: string; requireConfirmation?: boolean
   }): ConversationPractice | null
   startNextConversationPractice(sessionId: string, previousPracticeId: string, firstAction: string): ConversationPractice | null
   getConversationPractice(sessionId: string, id: string): ConversationPractice | null
@@ -157,7 +179,7 @@ export type Store = {
   }
   getConversationTurn(sessionId: string, requestId: string): ConversationTurn | null
   listConversationTurns(sessionId: string, conversationId: string, limit?: number): ConversationTurn[]
-  appendConversationTurn(input: { sessionId: string; previousMessageId: string | null; turn: ConversationTurn; agent?: boolean }): ConversationTurn
+  appendConversationTurn(input: { sessionId: string; previousMessageId: string | null; turn: ConversationTurn; agent?: boolean; harness?: HarnessState }): ConversationTurn
 }
 
 export function defaultDatabasePath(env?: Record<string, string | undefined>): string
