@@ -63,6 +63,13 @@ export function reviseStep(previous: ConversationPlan, updated: ConversationPlan
   }
 }
 
+function expressesWillingness(quote: string) {
+  if (/(?:不愿意|不想|不能接受|接受不了|不太能|做不到|没法|坚持不下)/u.test(quote)) return false;
+  if (/(?:愿意|可以接受|能接受|能做到|想先|打算|可以先|能先|先试试|不超过|我可以|我能|可行)/u.test(quote)) return true;
+  return /[0-9一二两三四五六七八九十半百]+\s*(?:分钟|小时|页|道|公里|米|次|天|秒|组|段)(?:以内|以下|左右)?(?:就好|就行|就够|也行)[。！!]?$/u.test(quote)
+    || /^[0-9一二两三四五六七八九十半百]+\s*(?:分钟|小时|页|道|公里|米|次|天|秒|组|段)(?:以内|以下)[。！!]?$/u.test(quote);
+}
+
 export function decideTurn(input: {
   state: HarnessState; content: string; userMessageId: string; versionId: string;
   action: Action; suggestedFacts: { kind: Fact; quote: string }[]; plan?: ConversationPlan; currentPlan?: ConversationPlan;
@@ -73,7 +80,7 @@ export function decideTurn(input: {
   const latest = latestUserText(content);
   for (const { kind, quote } of input.suggestedFacts) {
     if (quote.length < 2 || quote.length > 180 || !latest.includes(quote)) continue;
-    if (kind === "firstStep" && !/(?:愿意|可以接受|能接受|能做到|想先|打算|可以先|能先|先试试|不超过|我可以|我能|可行)/u.test(quote)) continue;
+    if (kind === "firstStep" && !expressesWillingness(quote)) continue;
     facts[kind] = { quote, messageId: userMessageId };
   }
   const next = { ...state, revision: state.revision + 1, facts };

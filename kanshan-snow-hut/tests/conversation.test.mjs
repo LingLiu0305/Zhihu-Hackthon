@@ -895,3 +895,21 @@ test('four-turn sleep acceptance sequence waits for an accepted adjustment befor
     if (index === 3) assert.match(result.assistantMessage.content, /一起.*计划/)
   }
 })
+
+test('a concrete terse commitment is different from habit history or ordinary chat', async () => {
+  const { decideTurn, initialHarness } = await import('../lib/agent-harness.ts')
+  const examples = [
+    { latest: '每天读两页就好。', evidence: '每天读两页就好', goal: '想恢复阅读习惯', constraint: '下班后只空十分钟', expected: 'PROPOSAL' },
+    { latest: '二十分钟以内。', evidence: '二十分钟以内', goal: '想稳定复习', constraint: '晚上有家务', expected: 'PROPOSAL' },
+    { latest: '我不愿意一下子跑五公里。', evidence: '我不愿意一下子跑五公里', goal: '想多运动', constraint: '工作忙', expected: 'DISCOVERY' },
+    { latest: '平时走两公里。', evidence: '平时走两公里', goal: '想多运动', constraint: '工作忙', expected: 'DISCOVERY' },
+    { latest: '今天听见一首歌很喜欢。', evidence: null, goal: null, constraint: null, expected: 'DISCOVERY' },
+  ]
+  for (const { latest, evidence, goal, constraint, expected } of examples) {
+    const facts = goal ? { goal: {quote: goal, messageId: 'goal'}, constraint: {quote: constraint, messageId: 'constraint'} } : {}
+    const result = decideTurn({ state: { ...initialHarness, facts }, content: latest, userMessageId: 'latest',
+      versionId: 'next', action: 'reply', suggestedFacts: evidence ? [{ kind: 'firstStep', quote: evidence }] : [] })
+    assert.equal(result.state.phase, expected, latest)
+    assert.equal(result.plan, undefined, latest)
+  }
+})
