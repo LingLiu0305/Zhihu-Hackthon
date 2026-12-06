@@ -1,0 +1,421 @@
+[
+  {
+    "id": "fox-bag",
+    "originalName": "1.第二款独立背包.png",
+    "size": [
+      625,
+      795
+    ],
+    "bounds": [
+      42,
+      77,
+      548,
+      655
+    ],
+    "transparentPixels": 221115,
+    "src": "/assets/core-1206/fox-bag.png",
+    "usage": "active",
+    "anchor": "B00整卡图片居中，与整卡热区一致",
+    "purpose": "B00看山背包整卡配图",
+    "display": {
+      "preserveAspectRatio": true,
+      "sourceRatio": 0.7861635220125787,
+      "mode": "contain",
+      "boxHeightCssPx": 156
+    }
+  },
+  {
+    "id": "notice-paper",
+    "originalName": "2.空白便签.png",
+    "size": [
+      682,
+      577
+    ],
+    "bounds": [
+      0,
+      26,
+      667,
+      546
+    ],
+    "transparentPixels": 96940,
+    "src": "/assets/core-1206/notice-paper.png",
+    "usage": "active",
+    "anchor": "原比例容器，正文左右14%，顶部24%，避让图钉和折角",
+    "purpose": "便签状态底板，原生动态文字",
+    "display": {
+      "preserveAspectRatio": true,
+      "sourceRatio": 1.1819757365684576,
+      "mode": "contain"
+    }
+  },
+  {
+    "id": "idle",
+    "originalName": "3 看山待机状态静态.png",
+    "size": [
+      461,
+      496
+    ],
+    "bounds": [
+      83,
+      13,
+      306,
+      465
+    ],
+    "transparentPixels": 150170,
+    "src": "/assets/core-1206/idle.png",
+    "usage": "active",
+    "anchor": "visible feet:1392; center:404; visible height:389.25 art px",
+    "purpose": "正式在家默认站姿",
+    "display": {
+      "preserveAspectRatio": true,
+      "sourceRatio": 0.9294354838709677,
+      "mode": "contain",
+      "visibleHeightArtPx": 389.25,
+      "feetArtY": 1392,
+      "centerArtX": 404
+    }
+  },
+  {
+    "id": "wave-still",
+    "originalName": "3 看山待机状态静态2.png",
+    "size": [
+      461,
+      507
+    ],
+    "bounds": [
+      77,
+      21,
+      342,
+      486
+    ],
+    "transparentPixels": 153514,
+    "src": null,
+    "usage": "reserve-only",
+    "anchor": "contain; original aspect ratio",
+    "purpose": "挥手静态备选，不作为动画",
+    "display": {
+      "preserveAspectRatio": true,
+      "sourceRatio": 0.9092702169625246,
+      "mode": "not-rendered"
+    }
+  },
+  {
+    "id": "map-marker",
+    "originalName": "3.独立地图定位标记（看山头）.png",
+    "size": [
+      552,
+      525
+    ],
+    "bounds": [
+      81,
+      63,
+      411,
+      389
+    ],
+    "transparentPixels": 289098,
+    "src": "/assets/core-1206/map-marker.png",
+    "usage": "active",
+    "anchor": "已确认归来终点；left64% top82% width13%，不映射未知中途阶段",
+    "purpose": "仅已确认任务归来的地图终点标记",
+    "display": {
+      "preserveAspectRatio": true,
+      "sourceRatio": 1.0514285714285714,
+      "mode": "contain"
+    }
+  },
+  {
+    "id": "depart",
+    "originalName": "4.看山背包出门状态.png",
+    "size": [
+      1216,
+      1293
+    ],
+    "bounds": [
+      162,
+      41,
+      866,
+      1190
+    ],
+    "transparentPixels": 1572281,
+    "src": "/assets/core-1206/depart.png",
+    "usage": "active",
+    "anchor": "visible feet:1392; center:404; visible height:389.25 art px",
+    "purpose": "外出静态状态，不是出门动画",
+    "display": {
+      "preserveAspectRatio": true,
+      "sourceRatio": 0.9404485692188709,
+      "mode": "contain",
+      "visibleHeightArtPx": 389.25,
+      "feetArtY": 1392,
+      "centerArtX": 404
+    }
+  },
+  {
+    "id": "returned",
+    "originalName": "5.看山探索归来状态.png",
+    "size": [
+      1312,
+      1199
+    ],
+    "bounds": [
+      139,
+      109,
+      1017,
+      995
+    ],
+    "transparentPixels": 1573073,
+    "src": "/assets/core-1206/returned.png",
+    "usage": "active",
+    "anchor": "visible feet:1392; center:404; visible height:389.25 art px",
+    "purpose": "归来静态状态，不是回家动画",
+    "display": {
+      "preserveAspectRatio": true,
+      "sourceRatio": 1.0942452043369475,
+      "mode": "contain",
+      "visibleHeightArtPx": 389.25,
+      "feetArtY": 1392,
+      "centerArtX": 404
+    }
+  },
+  {
+    "id": "window-closeup",
+    "originalName": "6.雪窗近景.png",
+    "size": [
+      853,
+      1067
+    ],
+    "bounds": [
+      6,
+      52,
+      844,
+      933
+    ],
+    "transparentPixels": 909123,
+    "src": null,
+    "usage": "reserve-only",
+    "anchor": "contain; original aspect ratio",
+    "purpose": "雪窗近景备用，不新增点击入口",
+    "display": {
+      "preserveAspectRatio": true,
+      "sourceRatio": 0.7994376757263355,
+      "mode": "not-rendered"
+    }
+  },
+  {
+    "id": "paper-plane",
+    "originalName": "7.独立纸飞机.png",
+    "size": [
+      940,
+      1046
+    ],
+    "bounds": [
+      31,
+      124,
+      873,
+      792
+    ],
+    "transparentPixels": 651163,
+    "src": null,
+    "usage": "reserve-only",
+    "anchor": "contain; original aspect ratio",
+    "purpose": "装饰备用，不表示发布成功",
+    "display": {
+      "preserveAspectRatio": true,
+      "sourceRatio": 0.8986615678776291,
+      "mode": "not-rendered"
+    }
+  },
+  {
+    "id": "journal-page",
+    "originalName": "1.简约手账内页.png",
+    "size": [
+      870,
+      1207
+    ],
+    "bounds": [
+      12,
+      28,
+      819,
+      1158
+    ],
+    "transparentPixels": 146407,
+    "src": "/assets/core-1206/journal-page.png",
+    "usage": "active",
+    "anchor": "J02顶部110px装饰区等比裁切，正文独立增高",
+    "purpose": "J02简约内页顶部局部装饰",
+    "display": {
+      "preserveAspectRatio": true,
+      "sourceRatio": 0.7207953603976802,
+      "mode": "top-decoration-crop",
+      "boxHeightCssPx": 110
+    }
+  },
+  {
+    "id": "journal-cover",
+    "originalName": "1.简约手账封面.png",
+    "size": [
+      853,
+      1222
+    ],
+    "bounds": [
+      9,
+      23,
+      833,
+      1171
+    ],
+    "transparentPixels": 120838,
+    "src": "/assets/core-1206/journal-cover.png",
+    "usage": "active",
+    "anchor": "J01双列网格内等比居中，整本卡片点击",
+    "purpose": "J01默认简约封面",
+    "display": {
+      "preserveAspectRatio": true,
+      "sourceRatio": 0.6980360065466449,
+      "mode": "contain"
+    }
+  },
+  {
+    "id": "2号手账内页",
+    "originalName": "2号手账内页.png",
+    "size": [
+      817,
+      1003
+    ],
+    "bounds": [
+      4,
+      6,
+      809,
+      980
+    ],
+    "transparentPixels": 41387,
+    "src": null,
+    "usage": "reserve-only",
+    "anchor": "contain; original aspect ratio",
+    "purpose": "同套封面/内页备用，本轮不加载",
+    "display": {
+      "preserveAspectRatio": true,
+      "sourceRatio": 0.8145563310069791,
+      "mode": "not-rendered"
+    }
+  },
+  {
+    "id": "2号手账封面",
+    "originalName": "2号手账封面.png",
+    "size": [
+      815,
+      999
+    ],
+    "bounds": [
+      48,
+      50,
+      718,
+      911
+    ],
+    "transparentPixels": 181094,
+    "src": null,
+    "usage": "reserve-only",
+    "anchor": "contain; original aspect ratio",
+    "purpose": "同套封面/内页备用，本轮不加载",
+    "display": {
+      "preserveAspectRatio": true,
+      "sourceRatio": 0.8158158158158159,
+      "mode": "not-rendered"
+    }
+  },
+  {
+    "id": "3号手账内页",
+    "originalName": "3号手账内页.png",
+    "size": [
+      778,
+      955
+    ],
+    "bounds": [
+      1,
+      10,
+      770,
+      934
+    ],
+    "transparentPixels": 740583,
+    "src": null,
+    "usage": "reserve-only",
+    "anchor": "contain; original aspect ratio",
+    "purpose": "同套封面/内页备用，本轮不加载",
+    "display": {
+      "preserveAspectRatio": true,
+      "sourceRatio": 0.8146596858638744,
+      "mode": "not-rendered"
+    }
+  },
+  {
+    "id": "3号手账封面",
+    "originalName": "3号手账封面.png",
+    "size": [
+      869,
+      1010
+    ],
+    "bounds": [
+      77,
+      48,
+      738,
+      962
+    ],
+    "transparentPixels": 229833,
+    "src": null,
+    "usage": "reserve-only",
+    "anchor": "contain; original aspect ratio",
+    "purpose": "同套封面/内页备用，本轮不加载",
+    "display": {
+      "preserveAspectRatio": true,
+      "sourceRatio": 0.8603960396039604,
+      "mode": "not-rendered"
+    }
+  },
+  {
+    "id": "5号手账内页",
+    "originalName": "5号手账内页.png",
+    "size": [
+      799,
+      980
+    ],
+    "bounds": [
+      6,
+      9,
+      779,
+      957
+    ],
+    "transparentPixels": 780727,
+    "src": null,
+    "usage": "reserve-only",
+    "anchor": "contain; original aspect ratio",
+    "purpose": "同套封面/内页备用，本轮不加载",
+    "display": {
+      "preserveAspectRatio": true,
+      "sourceRatio": 0.8153061224489796,
+      "mode": "not-rendered"
+    }
+  },
+  {
+    "id": "5号手账封面",
+    "originalName": "5号手账封面.png",
+    "size": [
+      851,
+      1079
+    ],
+    "bounds": [
+      56,
+      73,
+      751,
+      968
+    ],
+    "transparentPixels": 236069,
+    "src": null,
+    "usage": "reserve-only",
+    "anchor": "contain; original aspect ratio",
+    "purpose": "同套封面/内页备用，本轮不加载",
+    "display": {
+      "preserveAspectRatio": true,
+      "sourceRatio": 0.788693234476367,
+      "mode": "not-rendered"
+    }
+  }
+]
