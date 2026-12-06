@@ -1,0 +1,20 @@
+[
+  {
+    "id": "greeting",
+    "decodedWidth": 640,
+    "totalFrameHeight": 62080,
+    "alphaMismatchPixels": 0
+  },
+  {
+    "id": "idle",
+    "decodedWidth": 640,
+    "totalFrameHeight": 62080,
+    "alphaMismatchPixels": 0
+  },
+  {
+    "id": "tired",
+    "decodedWidth": 640,
+    "totalFrameHeight": 62080,
+    "alphaMismatchPixels": 0
+  }
+]

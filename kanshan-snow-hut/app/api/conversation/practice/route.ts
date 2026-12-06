@@ -8,6 +8,9 @@ function respond(request: Request, action: (sessionId: string) => Response) {
   try {
     return attachSessionHeaders(action(session.id), session);
   } catch (error) {
+    if (isRecord(error) && error.code === "PRACTICE_STATE_CONFLICT") {
+      return attachSessionHeaders(apiFailure(error.code, "当前实践状态无法新增反馈。", 409), session);
+    }
     if (isRecord(error) && error.code === "PRACTICE_JOURNAL_REQUIRED") {
       return attachSessionHeaders(apiFailure(error.code, "先把上一轮复盘保存到手帐。", 409), session);
     }

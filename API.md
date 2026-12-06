@@ -98,6 +98,12 @@
 - `PUT /api/conversation/practice/review` 接收 `{ id, feedbackRevision, analysis, next }`，将用户确认的文字和该版反馈保存进现有私人手帐，返回 `{ practice, entry }`。同一实践使用同一手帐 ID。手帐记录可通过现有 `GET /api/journal` 读取，新增 `practiceId` 和 `firstAction`。
 - SQLite v7 增加反馈版本和复盘草稿。历史反馈可直接复盘。更改反馈会清除待确认的草稿，已保存的手帐保留上次确认的内容，直到用户再次确认保存。
 
+## 1206 新版实践
+
+新版雪屋通过 `/api/practices` 读写实践。Agent 创建实践时写入同一条记录，两边使用同一个 ID。Agent 的探索、复盘和轮次保留额外关联，实际行动、状态和反馈以新版实践时间线为准。主线接口说明见 [1205 新版实践联调](docs/e-1205-practice-api.md)。
+
+SQLite v10 通过实际表名兼容两个旧 v4 分支，保留已有记录，并把 Agent 实践迁到新版实践表，继续使用原 ID。新版 UI 和后台 Worker 连接同一 API 与 SQLite。
+
 ## 双方确认的目标契约
 
 ### 1. `POST /api/goal` — 确认共同目标

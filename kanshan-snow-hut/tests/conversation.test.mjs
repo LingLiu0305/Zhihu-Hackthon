@@ -610,3 +610,40 @@ test('a confirmed journal starts one linked round, keeps the previous snapshot a
   assert.equal(history.length, 2)
   assert.equal(history.find(entry => entry.practiceId === first.id).tried, previous.feedback)
 })
+
+test('the main practice API and chat practice share an ID, actions, and an append-only feedback timeline', async () => {
+  const cookie = await sessionCookie()
+  const sessionId = cookie.split('=')[1]
+  const native = await import('../app/api/practices/route.ts')
+  const agent = await import('../app/api/conversation/practice/route.ts')
+  const conversationId = 'conv_unified_practice'
+  const messageId = 'unified-assistant'
+  routeStore.appendConversationTurn({ sessionId, previousMessageId: null, turn: {
+    conversationId, requestId: 'unified-seed', startsConversation: true,
+    userMessage: { messageId: 'unified-user', role: 'user', content: '帮我整理书桌。' },
+    assistantMessage: { messageId, role: 'assistant', content: '先找常用物品。' },
+  } })
+  const req = (path, method, body) => new Request('http://localhost/api/' + path, {
+    method, headers: { cookie, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body),
+  })
+  const path = 'conversation/practice'
+  const { practice } = await data(await agent.POST(req(path, 'POST', {
+    conversationId, messageId, title: '整理书桌', firstAction: '先找常用物品。',
+  })))
+  const { practices } = await data(await native.GET(req('practices', 'GET')))
+  assert.equal(practices.length, 1)
+  const [shared] = practices
+  assert.equal(shared.id, practice.id)
+  assert.equal(shared.action, practice.firstAction)
+  assert.equal(shared.agentLinked, true)
+  const time = new Date().toISOString()
+  await data(await native.PUT(req('practices', 'PUT', {
+    revision: shared.revision,
+    practice: { ...shared, records: [{ id: 'from-snowhouse', text: '新版雪屋保存的第一条反馈', version: 1, time }] },
+  })))
+  const afterNative = await data(await agent.GET(req(path + '?id=' + practice.id, 'GET')))
+  assert.equal(afterNative.practice.feedback, '新版雪屋保存的第一条反馈')
+  await data(await agent.PATCH(req(path, 'PATCH', { id: practice.id, feedback: 'Agent 补记的一条反馈' })))
+  const latest = (await data(await native.GET(req('practices', 'GET')))).practices[0]
+  assert.deepEqual(latest.records.map(record => record.text), ['新版雪屋保存的第一条反馈', 'Agent 补记的一条反馈'])
+})

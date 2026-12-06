@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { chmodSync, mkdirSync } from 'node:fs'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { isDeepStrictEqual } from 'node:util'
 
 const schemaV1 = `
 CREATE TABLE IF NOT EXISTS explorations (
@@ -167,6 +168,59 @@ CREATE UNIQUE INDEX conversation_practices_next_idx
 PRAGMA user_version = 9;
 `
 
+const schemaV10 = `
+CREATE TABLE IF NOT EXISTS practices (
+  session_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  deleted INTEGER NOT NULL DEFAULT 0,
+  document_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY(session_id, id)
+);
+ALTER TABLE conversation_practices ADD COLUMN review_version INTEGER;
+INSERT OR IGNORE INTO practices (session_id, id, revision, document_json, created_at)
+SELECT session_id, id, 1, json_object(
+  'id', id, 'title', title, 'action', first_action, 'period', timing,
+  'status', 'active', 'versions', json_array(),
+  'startedAt', strftime('%Y-%m-%dT%H:%M:%fZ', started_at / 1000.0, 'unixepoch'),
+  'records', CASE WHEN feedback <> '' THEN json_array(json_object(
+    'id', 'migrated_' || id, 'text', feedback, 'version', 1,
+    'time', strftime('%Y-%m-%dT%H:%M:%fZ', COALESCE(feedback_at, started_at) / 1000.0, 'unixepoch')
+  )) ELSE json_array() END
+), started_at FROM conversation_practices;
+UPDATE conversation_practices SET review_version = feedback_revision + (
+  SELECT revision FROM practices WHERE practices.session_id = conversation_practices.session_id
+    AND practices.id = conversation_practices.id
+) WHERE review_json IS NOT NULL;
+PRAGMA user_version = 10;
+`
+
+const allowedPracticeTransitions = {
+  ready: ['ready', 'active'],
+  active: ['active', 'paused', 'ended'],
+  paused: ['paused', 'active', 'ended'],
+  ended: ['ended'],
+}
+
+function includesHistory(previous, next) {
+  return next.length >= previous.length &&
+    previous.every((item, index) => isDeepStrictEqual(item, next[index]))
+}
+
+function allowsPracticeChange(previous, next) {
+  if (!previous) return next.status === 'ready'
+  if (previous.status === 'ended' || !allowedPracticeTransitions[previous.status].includes(next.status)) return false
+  if (!includesHistory(previous.records, next.records) || !includesHistory(previous.versions, next.versions)) return false
+  if (previous.status === 'ready') return true
+  const originalAction = next.versions[previous.versions.length]?.from ?? next.action
+  return next.startedAt === previous.startedAt && originalAction === previous.action
+}
+
+function decodePractice(row) {
+  return { ...JSON.parse(row.document_json), revision: row.revision, ...(row.agent_linked ? { agentLinked: true } : {}) }
+}
+
 function decodeConversationPractice(row) {
   if (!row) return null
   return {
@@ -247,12 +301,16 @@ export function createStore(databasePath = defaultDatabasePath()) {
     if (version < 1) db.exec(`${schemaV1} PRAGMA user_version = 1;`)
     if (version < 2) db.exec(schemaV2)
     if (version < 3) db.exec(schemaV3)
-    if (version < 4) db.exec(schemaV4)
+    // Both older branches used version 4 for different tables.
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agent_summaries'").get()) {
+      db.exec(schemaV4)
+    }
     if (version < 5) db.exec(schemaV5)
     if (version < 6) db.exec(schemaV6)
     if (version < 7) db.exec(schemaV7)
     if (version < 8) db.exec(schemaV8)
     if (version < 9) db.exec(schemaV9)
+    if (version < 10) db.exec(schemaV10)
     db.exec('COMMIT')
   } catch (error) {
     try { db.exec('ROLLBACK') } catch {}
@@ -263,7 +321,63 @@ export function createStore(databasePath = defaultDatabasePath()) {
   const findExploration = db.prepare('SELECT * FROM explorations WHERE session_id = ? AND id = ?')
   const findRequest = db.prepare('SELECT * FROM explorations WHERE session_id = ? AND request_id = ?')
 
+  const findPractice = db.prepare(`SELECT p.*, EXISTS(
+    SELECT 1 FROM conversation_practices a WHERE a.session_id = p.session_id AND a.id = p.id
+  ) AS agent_linked FROM practices p WHERE p.session_id = ? AND p.id = ?`)
+  const listPractices = db.prepare(`SELECT p.*, EXISTS(
+    SELECT 1 FROM conversation_practices a WHERE a.session_id = p.session_id AND a.id = p.id
+  ) AS agent_linked FROM practices p WHERE p.session_id = ? AND p.deleted = 0 ORDER BY p.created_at DESC, p.rowid DESC`)
+  const insertPractice = db.prepare('INSERT INTO practices (session_id, id, revision, document_json, created_at) VALUES (?, ?, 1, ?, ?)')
+  const updatePractice = db.prepare('UPDATE practices SET revision = ?, deleted = ?, document_json = ? WHERE session_id = ? AND id = ?')
+
+  function changePractice(sessionId, id, expected, change) {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const row = findPractice.get(sessionId, id)
+      const result = change(row, (deleted, json) => {
+        if (!row) insertPractice.run(sessionId, id, json, Date.now())
+        else updatePractice.run(expected + 1, deleted, json, sessionId, id)
+      })
+      db.exec('COMMIT')
+      return result
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+
   const findConversationPractice = db.prepare('SELECT * FROM conversation_practices WHERE session_id = ? AND id = ?')
+
+  function loadAgentPractice(sessionId, id) {
+    const metadata = findConversationPractice.get(sessionId, id)
+    const practice = findPractice.get(sessionId, id)
+    if (!metadata || !practice || practice.deleted) return null
+    const result = decodeConversationPractice(metadata)
+    const document = decodePractice(practice)
+    const record = document.records.at(-1)
+    const feedbackRevision = metadata.feedback_revision + practice.revision
+    return {
+      ...result,
+      title: document.title,
+      firstAction: document.action,
+      timing: document.period ?? result.timing,
+      status: document.status,
+      feedback: record?.text ?? '',
+      feedbackAt: record ? Date.parse(record.time) : null,
+      feedbackRevision,
+      review: feedbackRevision === metadata.review_version ? result.review : null,
+    }
+  }
+
+  function insertAgentPracticeDocument(sessionId, practice) {
+    if (findPractice.get(sessionId, practice.id)) return
+    insertPractice.run(sessionId, practice.id, JSON.stringify({
+      id: practice.id, title: practice.title, action: practice.firstAction, period: practice.timing,
+      status: 'active', records: [], versions: [], startedAt: new Date(practice.startedAt).toISOString(),
+    }), practice.startedAt)
+  }
+
   const findTurn = db.prepare('SELECT * FROM conversation_turns WHERE session_id = ? AND request_id = ?')
   const findRecentTurns = db.prepare(`SELECT * FROM conversation_turns
     WHERE session_id = ? AND conversation_id = ? ORDER BY position DESC LIMIT ?`)
@@ -306,6 +420,44 @@ export function createStore(databasePath = defaultDatabasePath()) {
   return {
     path,
     close() { db.close() },
+    listPractices(sessionId) {
+      return listPractices.all(sessionId).map(decodePractice)
+    },
+    savePractice(sessionId, practice, expected) {
+      const json = JSON.stringify(practice)
+      return changePractice(sessionId, practice.id, expected, (row, write) => {
+        if (row && !row.deleted && row.revision === expected + 1 && row.document_json === json) {
+          return decodePractice(row)
+        }
+        if (!row && expected !== 0) {
+          throw attachCode(new Error('未找到这次实践。'), 'PRACTICE_NOT_FOUND')
+        }
+        if (row && row.revision !== expected) {
+          throw attachCode(new Error('实践已更新，请重新加载后再提交。'), 'REQUEST_CONFLICT')
+        }
+        const previous = row && JSON.parse(row.document_json)
+        if (row && !row.deleted && row.document_json === json) return decodePractice(row)
+        if ((row?.deleted && row.document_json !== json) || !allowsPracticeChange(previous, JSON.parse(json))) {
+          throw attachCode(new Error('当前实践状态无法进行这项操作。'), 'PRACTICE_STATE_CONFLICT')
+        }
+        write(0, json)
+        return decodePractice(findPractice.get(sessionId, practice.id))
+      })
+    },
+    deletePractice(sessionId, id, expected) {
+      return changePractice(sessionId, id, expected, (row, write) => {
+        if (!row) throw attachCode(new Error('未找到这次实践。'), 'PRACTICE_NOT_FOUND')
+        if (row.deleted && row.revision === expected + 1) return row.revision
+        if (row.revision !== expected || row.deleted) {
+          throw attachCode(new Error('实践已更新，请重新加载后再提交。'), 'REQUEST_CONFLICT')
+        }
+        if (JSON.parse(row.document_json).status !== 'ready') {
+          throw attachCode(new Error('只能删除未开始的实践。'), 'PRACTICE_STATE_CONFLICT')
+        }
+        write(1, row.document_json)
+        return expected + 1
+      })
+    },
     createExploration(input) {
       return writeTransaction(() => enqueueExploration(input))
     },
@@ -471,7 +623,8 @@ export function createStore(databasePath = defaultDatabasePath()) {
       }
     },
     startConversationPractice({ sessionId, conversationId, messageId, title, timing, firstAction }) {
-      db.prepare(`INSERT INTO conversation_practices
+      return writeTransaction(() => {
+        db.prepare(`INSERT INTO conversation_practices
         (id, session_id, conversation_id, message_id, title, timing, first_action, plan_json, started_at)
         SELECT ?, session_id, conversation_id, ?,
           COALESCE(json_extract(assistant_message_json, '$.plan.title'), ?),
@@ -481,16 +634,21 @@ export function createStore(databasePath = defaultDatabasePath()) {
           AND json_extract(assistant_message_json, '$.messageId') = ?
         ON CONFLICT(session_id, conversation_id, message_id) WHERE previous_practice_id IS NULL DO NOTHING`)
         .run(`prac_${randomUUID()}`, messageId, title, timing, firstAction, Date.now(), sessionId, conversationId, messageId)
-      return decodeConversationPractice(db.prepare(`SELECT * FROM conversation_practices
+        const metadata = decodeConversationPractice(db.prepare(`SELECT * FROM conversation_practices
         WHERE session_id = ? AND conversation_id = ? AND message_id = ? AND previous_practice_id IS NULL`).get(sessionId, conversationId, messageId))
+        if (!metadata) return null
+        insertAgentPracticeDocument(sessionId, metadata)
+        return loadAgentPractice(sessionId, metadata.id)
+      })
     },
     startNextConversationPractice(sessionId, previousPracticeId, firstAction) {
       return writeTransaction(() => {
         const previous = findConversationPractice.get(sessionId, previousPracticeId)
-        if (!previous) return null
+        const document = loadAgentPractice(sessionId, previousPracticeId)
+        if (!previous || !document) return null
         const next = db.prepare('SELECT * FROM conversation_practices WHERE session_id = ? AND previous_practice_id = ?')
           .get(sessionId, previousPracticeId)
-        if (next) return decodeConversationPractice(next)
+        if (next) return loadAgentPractice(sessionId, next.id)
         const saved = db.prepare('SELECT entry_json FROM journal_entries WHERE session_id = ? AND entry_id = ?')
           .get(sessionId, previousPracticeId)
         if (!saved) throw attachCode(new Error('请先将上一轮的复盘保存到手帐。'), 'PRACTICE_JOURNAL_REQUIRED')
@@ -498,38 +656,39 @@ export function createStore(databasePath = defaultDatabasePath()) {
           (id, session_id, conversation_id, message_id, title, timing, first_action, plan_json, started_at,
            previous_practice_id, previous_journal_json, round_number)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`)
-          .get(`prac_${randomUUID()}`, sessionId, previous.conversation_id, previous.message_id, previous.title,
-            previous.timing, firstAction, previous.plan_json, Date.now(), previous.id, saved.entry_json, previous.round_number + 1)
-        return decodeConversationPractice(started)
+          .get(`prac_${randomUUID()}`, sessionId, previous.conversation_id, previous.message_id, document.title,
+            document.timing, firstAction, previous.plan_json, Date.now(), previous.id, saved.entry_json, previous.round_number + 1)
+        insertAgentPracticeDocument(sessionId, decodeConversationPractice(started))
+        return loadAgentPractice(sessionId, started.id)
       })
     },
     getConversationPractice(sessionId, id) {
-      return decodeConversationPractice(findConversationPractice.get(sessionId, id))
+      return loadAgentPractice(sessionId, id)
     },
     listConversationPractices(sessionId) {
       return db.prepare('SELECT * FROM conversation_practices WHERE session_id = ? ORDER BY started_at DESC, id')
-        .all(sessionId).map(decodeConversationPractice)
+        .all(sessionId).map(row => loadAgentPractice(sessionId, row.id)).filter(Boolean)
     },
     startPracticeExploration(sessionId, id, topic) {
       return writeTransaction(() => {
         const practice = findConversationPractice.get(sessionId, id)
-        if (!practice) return null
+        if (!practice || !loadAgentPractice(sessionId, id)) return null
         const current = practice.explore_id && findExploration.get(sessionId, practice.explore_id)
         if (current && (current.status === 'exploring' || (current.status === 'returned' && current.cards_found > 0))) {
-          return decodeConversationPractice(practice)
+          return loadAgentPractice(sessionId, id)
         }
         const { record } = enqueueExploration({
           sessionId, goal: { question: topic, intent: '寻找适用于这项实践的方法和经验', originalAnswerUrl: null },
         })
         const updated = db.prepare('UPDATE conversation_practices SET explore_id = ? WHERE session_id = ? AND id = ? RETURNING *')
           .get(record.id, sessionId, id)
-        return decodeConversationPractice(updated)
+        return loadAgentPractice(sessionId, updated.id)
       })
     },
     selectPracticeCards(sessionId, id, exploreId, ids) {
       return writeTransaction(() => {
         const practice = findConversationPractice.get(sessionId, id)
-        if (!practice) return null
+        if (!practice || !loadAgentPractice(sessionId, id)) return null
         const exploration = decodeExploration(findExploration.get(sessionId, exploreId))
         if (practice.explore_id !== exploreId || !exploration) {
           throw attachCode(new Error('这轮探索不属于当前实践。'), 'INVALID_EXPLORE_ID')
@@ -543,30 +702,40 @@ export function createStore(databasePath = defaultDatabasePath()) {
           throw attachCode(new Error('请选择这轮探索返回的知识卡。'), 'CARD_NOT_IN_EXPLORE')
         }
         const selection = JSON.stringify(selected)
-        if (practice.selected_card_ids_json === selection) return decodeConversationPractice(practice)
+        if (practice.selected_card_ids_json === selection) return loadAgentPractice(sessionId, id)
         const updated = db.prepare(`UPDATE conversation_practices
           SET selected_card_ids_json = ?, feedback_revision = feedback_revision + 1, review_json = NULL
           WHERE session_id = ? AND id = ? RETURNING *`).get(selection, sessionId, id)
-        return decodeConversationPractice(updated)
+        return loadAgentPractice(sessionId, updated.id)
       })
     },
     saveConversationPracticeFeedback(sessionId, id, feedback) {
-      const updated = db.prepare(`UPDATE conversation_practices SET feedback = ?, feedback_at = ?,
-          feedback_revision = feedback_revision + 1, review_json = NULL
-        WHERE session_id = ? AND id = ? AND feedback <> ? RETURNING *`)
-        .get(feedback, Date.now(), sessionId, id, feedback)
-      return decodeConversationPractice(updated ?? findConversationPractice.get(sessionId, id))
+      return writeTransaction(() => {
+        const practice = loadAgentPractice(sessionId, id)
+        if (!practice || practice.feedback === feedback) return practice
+        const row = findPractice.get(sessionId, id)
+        const document = JSON.parse(row.document_json)
+        if (!['active', 'paused'].includes(document.status) || document.records.length >= 500) {
+          throw attachCode(new Error('当前实践状态无法新增反馈。'), 'PRACTICE_STATE_CONFLICT')
+        }
+        document.records.push({ id: randomUUID(), text: feedback, time: new Date().toISOString(), version: document.versions.length + 1 })
+        updatePractice.run(row.revision + 1, 0, JSON.stringify(document), sessionId, id)
+        return loadAgentPractice(sessionId, id)
+      })
     },
     saveConversationPracticeReview(sessionId, id, feedbackRevision, review) {
-      db.prepare(`UPDATE conversation_practices SET review_json = ?
-        WHERE session_id = ? AND id = ? AND feedback_revision = ? AND review_json IS NULL`)
-        .run(JSON.stringify(review), sessionId, id, feedbackRevision)
-      return decodeConversationPractice(findConversationPractice.get(sessionId, id))
+      return writeTransaction(() => {
+        const practice = loadAgentPractice(sessionId, id)
+        if (!practice || practice.feedbackRevision !== feedbackRevision || practice.review) return practice
+        db.prepare('UPDATE conversation_practices SET review_json = ?, review_version = ? WHERE session_id = ? AND id = ?')
+          .run(JSON.stringify(review), feedbackRevision, sessionId, id)
+        return loadAgentPractice(sessionId, id)
+      })
     },
     saveConversationPracticeJournal(sessionId, id, feedbackRevision, review) {
       db.exec('BEGIN IMMEDIATE')
       try {
-        const practice = decodeConversationPractice(findConversationPractice.get(sessionId, id))
+        const practice = loadAgentPractice(sessionId, id)
         if (!practice || practice.feedbackRevision !== feedbackRevision || !practice.review) {
           db.exec('COMMIT')
           return { practice, entry: null }

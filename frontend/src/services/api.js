@@ -9,7 +9,11 @@ const wait = (ms, signal) => new Promise((resolve, reject) => {
   signal?.addEventListener('abort', abort, { once: true })
 })
 export function unwrapResponse(body, status = 200, path = '/api') {
-  if (status < 200 || status >= 300 || body?.ok === false) throw new Error(body?.error?.message || `接口 ${path} 请求失败（HTTP ${status}）`)
+  if (status < 200 || status >= 300 || body?.ok === false) {
+    const error = new Error(body?.error?.message || `接口 ${path} 请求失败（HTTP ${status}）`)
+    error.status = status
+    throw error
+  }
   return body?.ok === true && 'data' in body ? body.data : body
 }
 export function exchangePayload({ exploreId, feedback, selectedCardIds = [], goal }) {

@@ -74,7 +74,7 @@ export function ChatPracticeList({ onOpen }) {
   )
   return practices.map(practice => (
     <button type="button" key={practice.id} className="flow-card flow-card-button" onClick={() => onOpen(practice)}>
-      <small>第 {practice.round || 1} 轮 · {practice.feedbackAt ? '已记录反馈' : '进行中'}</small>
+      <small>第 {practice.round || 1} 轮 · {practice.status === 'ended' ? '已结束' : practice.feedbackAt ? '已记录反馈' : '进行中'}</small>
       <h2>{practice.title}</h2>
       <p>{practice.firstAction}</p>
       <span>查看实践 ›</span>
@@ -135,7 +135,7 @@ export function ChatPracticeDetail({ id, initialPractice, onJournalSaved }) {
   return (
     <>
       <article className="flow-card">
-        <small>第 {practice.round || 1} 轮 · {practice.feedbackAt ? '已记录反馈' : '进行中'}</small>
+        <small>第 {practice.round || 1} 轮 · {practice.status === 'ended' ? '已结束' : practice.feedbackAt ? '已记录反馈' : '进行中'}</small>
         <h2>{practice.title}</h2>
         {practice.timing && <p>{practice.timing}</p>}
         <p><strong>这次先做</strong><br />{practice.firstAction}</p>
@@ -152,10 +152,10 @@ export function ChatPracticeDetail({ id, initialPractice, onJournalSaved }) {
         <label htmlFor="practice-feedback">记录这次实践</label>
         <textarea id="practice-feedback" rows={4} maxLength={2000} value={feedback}
           placeholder="你试了什么？有什么发现？"
-          onChange={event => { setFeedback(event.target.value); setSaved(false) }} disabled={busy} />
+          onChange={event => { setFeedback(event.target.value); setSaved(false) }} disabled={busy || practice.status === 'ended'} />
         {error && <p role="alert">{error}</p>}
         {saved && <p role="status">实践记录已保存。</p>}
-        <button type="submit" className="btn" disabled={busy || !feedback.trim() || feedback.trim() === practice.feedback}>
+        <button type="submit" className="btn" disabled={busy || practice.status === 'ended' || !feedback.trim() || feedback.trim() === practice.feedback}>
           {busy ? '正在保存…' : '保存记录'}
         </button>
       </form>

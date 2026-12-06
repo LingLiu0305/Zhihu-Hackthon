@@ -1,3 +1,5 @@
+import type { PracticeDocument, PracticeInput } from "./practice";
+
 export type SharedGoal = {
   question: string
   intent: string
@@ -97,6 +99,7 @@ export type ConversationPractice = {
   firstAction: string
   plan: ConversationPlan | null
   feedback: string
+  status: 'ready' | 'active' | 'paused' | 'ended'
   startedAt: number
   feedbackAt: number | null
   feedbackRevision: number
@@ -111,6 +114,9 @@ export type ConversationPractice = {
 export type Store = {
   path: string
   close(): void
+  listPractices(sessionId: string): PracticeDocument[]
+  savePractice(sessionId: string, practice: PracticeInput, expected: number): PracticeDocument
+  deletePractice(sessionId: string, id: string, expected: number): number
   createExploration(input: {
     id?: string
     sessionId: string
