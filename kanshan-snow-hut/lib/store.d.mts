@@ -76,6 +76,19 @@ export type AgentMemoryChange = Pick<AgentMemory, 'type' | 'topic' | 'content'> 
 
 export type AgentSummary = Record<'goal' | 'discussed' | 'attempts' | 'feedback' | 'openQuestions' | 'nextSteps', string>
 
+export type ConversationPractice = {
+  id: string
+  conversationId: string
+  messageId: string
+  title: string
+  timing: string
+  firstAction: string
+  plan: ConversationPlan | null
+  feedback: string
+  startedAt: number
+  feedbackAt: number | null
+}
+
 export type Store = {
   path: string
   close(): void
@@ -103,6 +116,12 @@ export type Store = {
   saveAgentMemories(sessionId: string, requestId: string, messageId: string, expectedEpoch: number, memories: AgentMemoryChange[]): Pick<AgentMemory, 'id' | 'type' | 'topic' | 'content'>[]
   clearAgentMemories(sessionId: string): number
   stageAgentMessage(sessionId: string, requestId: string, conversationId: string | undefined, message: ConversationMessage<'user'>): { completed: ConversationTurn } | { pending: ConversationMessage<'user'> }
+  startConversationPractice(input: Pick<ConversationPractice, 'conversationId' | 'messageId' | 'title' | 'timing' | 'firstAction'> & {
+    sessionId: string
+  }): ConversationPractice | null
+  getConversationPractice(sessionId: string, id: string): ConversationPractice | null
+  listConversationPractices(sessionId: string): ConversationPractice[]
+  saveConversationPracticeFeedback(sessionId: string, id: string, feedback: string): ConversationPractice | null
   getConversationTurn(sessionId: string, requestId: string): ConversationTurn | null
   listConversationTurns(sessionId: string, conversationId: string, limit?: number): ConversationTurn[]
   appendConversationTurn(input: { sessionId: string; previousMessageId: string | null; turn: ConversationTurn; agent?: boolean }): ConversationTurn

@@ -1,0 +1,152 @@
+import { useEffect, useRef, useState } from 'react'
+import { getChatPractice, listChatPractices, saveChatPracticeFeedback, startChatPractice } from '../services/conversation.js'
+import ConversationPlanCard from './ConversationPlanCard.jsx'
+
+export function ChatPracticeStart({ draft, onStarted }) {
+  const [firstAction, setFirstAction] = useState(draft.firstAction)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const pending = useRef(null)
+  useEffect(() => () => pending.current?.abort(), [])
+
+  async function submit(event) {
+    event.preventDefault()
+    if (pending.current || !firstAction.trim()) return
+    const controller = new AbortController()
+    pending.current = controller
+    setBusy(true)
+    setError('')
+    try {
+      const practice = await startChatPractice({ ...draft, firstAction: firstAction.trim() }, controller.signal)
+      if (!controller.signal.aborted) onStarted(practice)
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setError(error.message)
+        setBusy(false)
+      }
+    } finally {
+      pending.current = null
+    }
+  }
+
+  return (
+    <form className="flow-card chat-practice-form" onSubmit={submit}>
+      <h2>{draft.title}</h2>
+      {draft.timing && <p>{draft.timing}</p>}
+      <label htmlFor="practice-first-action">这次先做什么？</label>
+      <textarea id="practice-first-action" rows={3} maxLength={300} value={firstAction}
+        onChange={event => setFirstAction(event.target.value)} disabled={busy} />
+      {error && <p role="alert">{error}</p>}
+      <button type="submit" className="btn" disabled={busy || !firstAction.trim()}>
+        {busy ? '正在开始…' : '确认开始'}
+      </button>
+    </form>
+  )
+}
+
+export function ChatPracticeList({ onOpen }) {
+  const [practices, setPractices] = useState(null)
+  const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    listChatPractices(controller.signal).then(setPractices).catch(error => {
+      if (!controller.signal.aborted) setError(error.message)
+    })
+    return () => controller.abort()
+  }, [attempt])
+
+  if (error) return (
+    <div className="flow-card">
+      <p role="alert">读取实践失败：{error}</p>
+      <button className="btn" onClick={() => { setError(''); setAttempt(attempt + 1) }}>重试</button>
+    </div>
+  )
+  if (!practices) return <p role="status" className="flow-hint">正在读取我的实践…</p>
+  if (!practices.length) return (
+    <article className="flow-card">
+      <h2>还没有开始的实践</h2>
+      <p>在聊天的计划卡上点「开始实践」，记录你想先做的一步。</p>
+    </article>
+  )
+  return practices.map(practice => (
+    <button type="button" key={practice.id} className="flow-card flow-card-button" onClick={() => onOpen(practice)}>
+      <small>{practice.feedbackAt ? '已记录反馈' : '进行中'}</small>
+      <h2>{practice.title}</h2>
+      <p>{practice.firstAction}</p>
+      <span>查看实践 ›</span>
+    </button>
+  ))
+}
+
+export function ChatPracticeDetail({ id, initialPractice }) {
+  const [practice, setPractice] = useState(initialPractice)
+  const [feedback, setFeedback] = useState(initialPractice?.feedback ?? '')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    if (initialPractice) return
+    const controller = new AbortController()
+    getChatPractice(id, controller.signal).then(practice => {
+      setPractice(practice)
+      setFeedback(practice.feedback)
+    }).catch(error => {
+      if (!controller.signal.aborted) setError(error.message)
+    })
+    return () => controller.abort()
+  }, [id, initialPractice, attempt])
+
+  async function submit(event) {
+    event.preventDefault()
+    if (busy || !feedback.trim()) return
+    setBusy(true)
+    setError('')
+    try {
+      const updated = await saveChatPracticeFeedback(id, feedback.trim())
+      setPractice(updated)
+      setFeedback(updated.feedback)
+      setSaved(true)
+    } catch (error) {
+      setError(error.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!practice) return error ? (
+    <div className="flow-card">
+      <p role="alert">{error}</p>
+      <button className="btn" onClick={() => { setError(''); setAttempt(attempt + 1) }}>重试</button>
+    </div>
+  ) : <p role="status" className="flow-hint">正在读取实践…</p>
+
+  return (
+    <>
+      <article className="flow-card">
+        <small>{practice.feedbackAt ? '已记录反馈' : '进行中'}</small>
+        <h2>{practice.title}</h2>
+        {practice.timing && <p>{practice.timing}</p>}
+        <p><strong>这次先做</strong><br />{practice.firstAction}</p>
+      </article>
+      <form className="flow-card chat-practice-form" onSubmit={submit}>
+        <label htmlFor="practice-feedback">记录这次实践</label>
+        <textarea id="practice-feedback" rows={4} maxLength={2000} value={feedback}
+          placeholder="你试了什么？有什么发现？"
+          onChange={event => { setFeedback(event.target.value); setSaved(false) }} disabled={busy} />
+        {error && <p role="alert">{error}</p>}
+        {saved && <p role="status">实践记录已保存。</p>}
+        <button type="submit" className="btn" disabled={busy || !feedback.trim() || feedback.trim() === practice.feedback}>
+          {busy ? '正在保存…' : '保存记录'}
+        </button>
+      </form>
+      {practice.plan && <details className="flow-card chat-practice-original">
+        <summary>查看原计划</summary>
+        <ConversationPlanCard plan={practice.plan} />
+      </details>}
+    </>
+  )
+}

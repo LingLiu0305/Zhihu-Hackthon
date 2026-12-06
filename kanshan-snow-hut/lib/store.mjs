@@ -97,6 +97,41 @@ CREATE INDEX agent_pending_turns_expiry_idx ON agent_pending_turns(expires_at);
 PRAGMA user_version = 5;
 `
 
+const schemaV6 = `
+CREATE TABLE conversation_practices (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  conversation_id TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  timing TEXT NOT NULL,
+  first_action TEXT NOT NULL,
+  plan_json TEXT,
+  feedback TEXT NOT NULL DEFAULT '',
+  started_at INTEGER NOT NULL,
+  feedback_at INTEGER,
+  UNIQUE(session_id, conversation_id, message_id)
+);
+CREATE INDEX conversation_practices_list_idx ON conversation_practices(session_id, started_at DESC);
+PRAGMA user_version = 6;
+`
+
+function decodeConversationPractice(row) {
+  if (!row) return null
+  return {
+    id: row.id,
+    conversationId: row.conversation_id,
+    messageId: row.message_id,
+    title: row.title,
+    timing: row.timing,
+    firstAction: row.first_action,
+    plan: row.plan_json ? JSON.parse(row.plan_json) : null,
+    feedback: row.feedback,
+    startedAt: row.started_at,
+    feedbackAt: row.feedback_at,
+  }
+}
+
 function decodeConversationTurn(row) {
   if (!row) return null
   return {
@@ -156,6 +191,7 @@ export function createStore(databasePath = defaultDatabasePath()) {
     if (version < 3) db.exec(schemaV3)
     if (version < 4) db.exec(schemaV4)
     if (version < 5) db.exec(schemaV5)
+    if (version < 6) db.exec(schemaV6)
     db.exec('COMMIT')
   } catch (error) {
     try { db.exec('ROLLBACK') } catch {}
@@ -363,6 +399,31 @@ export function createStore(databasePath = defaultDatabasePath()) {
         try { db.exec('ROLLBACK') } catch {}
         throw error
       }
+    },
+    startConversationPractice({ sessionId, conversationId, messageId, title, timing, firstAction }) {
+      db.prepare(`INSERT INTO conversation_practices
+        (id, session_id, conversation_id, message_id, title, timing, first_action, plan_json, started_at)
+        SELECT ?, session_id, conversation_id, ?,
+          COALESCE(json_extract(assistant_message_json, '$.plan.title'), ?),
+          COALESCE(json_extract(assistant_message_json, '$.plan.timing'), ?),
+          ?, json_extract(assistant_message_json, '$.plan'), ?
+        FROM conversation_turns WHERE session_id = ? AND conversation_id = ?
+          AND json_extract(assistant_message_json, '$.messageId') = ?
+        ON CONFLICT(session_id, conversation_id, message_id) DO NOTHING`)
+        .run(`prac_${randomUUID()}`, messageId, title, timing, firstAction, Date.now(), sessionId, conversationId, messageId)
+      return decodeConversationPractice(db.prepare(`SELECT * FROM conversation_practices
+        WHERE session_id = ? AND conversation_id = ? AND message_id = ?`).get(sessionId, conversationId, messageId))
+    },
+    getConversationPractice(sessionId, id) {
+      return decodeConversationPractice(db.prepare('SELECT * FROM conversation_practices WHERE session_id = ? AND id = ?').get(sessionId, id))
+    },
+    listConversationPractices(sessionId) {
+      return db.prepare('SELECT * FROM conversation_practices WHERE session_id = ? ORDER BY started_at DESC, id')
+        .all(sessionId).map(decodeConversationPractice)
+    },
+    saveConversationPracticeFeedback(sessionId, id, feedback) {
+      return decodeConversationPractice(db.prepare(`UPDATE conversation_practices SET feedback = ?, feedback_at = ?
+        WHERE session_id = ? AND id = ? RETURNING *`).get(feedback, Date.now(), sessionId, id))
     },
     getConversationTurn(sessionId, requestId) {
       return decodeConversationTurn(findTurn.get(sessionId, requestId))

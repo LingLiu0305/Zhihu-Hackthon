@@ -5,7 +5,7 @@ import { sceneAssets, sceneAssetUrl } from '../sceneAssets.js'
 
 const FOCUSABLE = 'button:not(:disabled), textarea:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
 
-export default function ConversationPanelRemote({ open, onClose, state, setDraft, setReadScrollTop, send, openConversation, newConversation }) {
+export default function ConversationPanelRemote({ open, onClose, state, setDraft, setReadScrollTop, send, openConversation, newConversation, onStartPractice }) {
   const overlayRef = useRef(null)
   const panelRef = useRef(null)
   const scrollRef = useRef(null)
@@ -131,7 +131,8 @@ export default function ConversationPanelRemote({ open, onClose, state, setDraft
         {conversation.messages.map(message => <article key={message.messageId} className={'message message--' + message.role + (message.plan ? ' message--has-plan' : '')}>
           <span className="message-role">{message.role === 'user' ? '我' : '看山'}</span>
           {message.content && <p>{message.content}</p>}
-          {message.plan && <ConversationPlanCard plan={message.plan} />}
+          {message.plan && <ConversationPlanCard plan={message.plan}
+            onStart={onStartPractice && (() => onStartPractice(conversation.conversationId, message))} />}
           {message.role === 'assistant' && message.sources?.length > 0 && (
             <details className="message-sources">
               <summary>知乎来源（{message.sources.length}）</summary>

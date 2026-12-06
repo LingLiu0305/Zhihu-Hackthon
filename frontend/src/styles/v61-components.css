@@ -440,6 +440,25 @@ body { background: #07162d; color: var(--ks-color-text); }
 .chat-plan-section li { padding-inline-start: 3px; font-size: .875rem; line-height: 1.55; }
 .chat-plan-section li::marker { color: #406652; font-weight: 650; }
 .chat-plan-section li strong { display: block; }
+.chat-plan-actions { padding: 0 14px 12px; }
+.chat-plan-actions .btn {
+  width: 100%;
+  min-height: 44px;
+  background: #345d4c;
+  color: #fff;
+}
+.chat-practice-form { display: grid; gap: 8px; }
+.chat-practice-form label { font-weight: 600; }
+.chat-practice-form textarea {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid #cbd8ca;
+  border-radius: 10px;
+  font: inherit;
+  resize: vertical;
+}
+.chat-practice-form .btn:disabled { opacity: .55; cursor: default; }
+.chat-practice-original summary { cursor: pointer; }
 .chat-plan .chat-plan-followup {
   padding: 10px 14px;
   border-top: 1px solid #d8e2d6;

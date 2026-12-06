@@ -1,4 +1,4 @@
-export default function ConversationPlanCard({ plan }) {
+export default function ConversationPlanCard({ plan, onStart }) {
   return (
     <section className="chat-plan" aria-label={plan.title}>
       <header className="chat-plan-header">
@@ -20,6 +20,7 @@ export default function ConversationPlanCard({ plan }) {
           </section>
         ))}
       </div>
+      {onStart && <div className="chat-plan-actions"><button type="button" className="btn" onClick={onStart}>开始实践</button></div>}
       {plan.followUp && <p className="chat-plan-followup">{plan.followUp}</p>}
     </section>
   )

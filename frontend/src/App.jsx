@@ -11,6 +11,7 @@ import NotePanel from './components/NotePanel.jsx'
 import BackpackPanel from './components/BackpackPanel.jsx'
 import JournalPanel from './components/JournalPanel.jsx'
 import WindowPanel from './components/WindowPanel.jsx'
+import { ChatPracticeDetail, ChatPracticeList, ChatPracticeStart } from './components/ChatPractice.jsx'
 
 const ACTIVE_EXPLORE_KEY = 'kanshan-active-exploration-v1'
 function readActiveExplore() {
@@ -40,7 +41,10 @@ export default function App() {
   const [saving, setSaving] = useState(false)
   const [analysisRevision, setAnalysisRevision] = useState(0)
   const [analysisFeedback, setAnalysisFeedback] = useState('')
-  const [view, setView] = useState('home')
+  const [practiceId, setPracticeId] = useState(() => new URLSearchParams(window.location.search).get('practice'))
+  const [view, setView] = useState(practiceId ? 'practice-detail' : 'home')
+  const [practiceDraft, setPracticeDraft] = useState(null)
+  const [selectedPractice, setSelectedPractice] = useState(null)
   const [bagTab, setBagTab] = useState('questions')
   const [selectedJournal, setSelectedJournal] = useState(null)
 
@@ -248,17 +252,58 @@ export default function App() {
   }
   const toggleCard = (side, id) => { invalidateAnalysis(); dispatch({ type: Action.TOGGLE_CARD, side, id }) }
 
+  const preparePractice = (conversationId, message) => {
+    if (!conversationId) return
+    const { plan } = message
+    const firstStep = plan.sections[0].steps[0]
+    setPracticeDraft({
+      returnView: view,
+      input: {
+        conversationId, messageId: message.messageId, title: plan.title, timing: plan.timing,
+        firstAction: [firstStep.label, firstStep.detail].filter(Boolean).join('：').slice(0, 300),
+      },
+    })
+    setView('practice-start')
+  }
+  const openPractice = practice => {
+    const url = new URL(window.location.href)
+    url.searchParams.set('practice', practice.id)
+    window.history.replaceState(window.history.state, '', url)
+    close()
+    setPracticeDraft(null)
+    setSelectedPractice(practice)
+    setPracticeId(practice.id)
+    setView('practice-detail')
+  }
+  const openPractices = () => {
+    const url = new URL(window.location.href)
+    url.searchParams.delete('practice')
+    window.history.replaceState(window.history.state, '', url)
+    setPracticeId(null)
+    setSelectedPractice(null)
+    setBagTab('practice')
+    setView('backpack')
+  }
+
   const backToHome = () => { setView('home'); setSelectedJournal(null) }
   const openJournal = entry => { setSelectedJournal(entry); setView('journal-detail') }
   const resetAndHome = () => { cancel(); invalidateAnalysis(); try { localStorage.removeItem(ACTIVE_EXPLORE_KEY) } catch {} dispatch({ type: Action.RESET }); setStage('idle'); setGoalDraft(null); setFeedback(''); backToHome() }
 
   return <div className="stage">
     {view === 'home' && <><Scene fox={state.fox} onOpen={openFromScene}/>{state.panel === Panel.NONE && <><a className="prototype-preview-link" href="/prototype.html">查看低保真全流程预览</a><div className="home-composer"><ConversationInput inputId="home-conversation-draft" value={conversation.state.conversation.draft} onChange={conversation.setDraft} onSend={sendHomeDraft} sending={['sending', 'confirming'].includes(conversation.state.conversationStatus.status)}/></div></>}</>}
-    {view === 'chat' && <ConversationPanel open onClose={backToHome} {...conversation}/>}
-    {view === 'backpack' && <section className="flow-page"><FlowHeader title="双背包" onBack={backToHome}/><div className="flow-content"><div className="tab-row"><button className={bagTab==='questions'?'active':''} onClick={()=>setBagTab('questions')}>我的问题</button><button className={bagTab==='practice'?'active':''} onClick={()=>setBagTab('practice')}>我的实践</button></div><p className="flow-hint">{api.USE_MOCK ? '当前为浏览器演示数据。问题与实践历史 API 尚未接入。' : '问题与实践历史 API 尚未接入；本轮探索和手帐仍使用真实后端接口。'}</p>{bagTab==='questions' ? <><article className="flow-card"><small>本轮探索 · {state.fox === 'exploring' ? '进行中' : '最近记录'}</small><h2>{state.goal?.question || '从一个想解决的问题开始'}</h2><p>{state.goal?.intent || '确认目标后，看山会根据知乎内容整理可参考的经验。'}</p><button className="btn" onClick={()=>open(Panel.EXPLORE)}>开始探索</button></article>{state.cards.fox.map(card=><article className="flow-card" key={card.id}><small>本轮发现 {card.demo?'· 演示':'· 知乎经验'}</small><h3>{card.title}</h3><p>{card.summary}</p>{card.sourceUrl&&<a href={card.sourceUrl} target="_blank" rel="noreferrer">查看知乎原文</a>}</article>)}</> : <><article className="flow-card"><h2>我的实践</h2><p>开始一个实践会从当前目标和建议创建；实践列表持久化接口尚未接入。</p><button className="btn" onClick={()=>open(Panel.BACKPACK)}>查看本轮建议</button></article>{state.journal.length>0&&<article className="flow-card"><small>已保存的手帐记录</small><p>{state.journal.length} 条记录</p><button className="btn btn--ghost" onClick={()=>setView('journal')}>打开手帐</button></article>}</>}</div></section>}
+    {view === 'chat' && <ConversationPanel open onClose={backToHome} onStartPractice={preparePractice} {...conversation}/>}
+    {view === 'backpack' && <section className="flow-page"><FlowHeader title="双背包" onBack={backToHome}/><div className="flow-content"><div className="tab-row"><button className={bagTab==='questions'?'active':''} onClick={()=>setBagTab('questions')}>我的问题</button><button className={bagTab==='practice'?'active':''} onClick={()=>setBagTab('practice')}>我的实践</button></div>{bagTab==='questions' ? <><p className="flow-hint">{api.USE_MOCK ? '当前为浏览器演示数据。问题历史 API 尚未接入。' : '本轮探索和手帐使用真实后端接口。'}</p><article className="flow-card"><small>本轮探索 · {state.fox === 'exploring' ? '进行中' : '最近记录'}</small><h2>{state.goal?.question || '从一个想解决的问题开始'}</h2><p>{state.goal?.intent || '确认目标后，看山会根据知乎内容整理可参考的经验。'}</p><button className="btn" onClick={()=>open(Panel.EXPLORE)}>开始探索</button></article>{state.cards.fox.map(card=><article className="flow-card" key={card.id}><small>本轮发现 {card.demo?'· 演示':'· 知乎经验'}</small><h3>{card.title}</h3><p>{card.summary}</p>{card.sourceUrl&&<a href={card.sourceUrl} target="_blank" rel="noreferrer">查看知乎原文</a>}</article>)}</> : <><ChatPracticeList onOpen={openPractice}/><article className="flow-card"><button className="btn btn--ghost" onClick={()=>open(Panel.BACKPACK)}>查看本轮探索建议</button></article>{state.journal.length>0&&<article className="flow-card"><small>已保存的手帐记录</small><p>{state.journal.length} 条记录</p><button className="btn btn--ghost" onClick={()=>setView('journal')}>打开手帐</button></article>}</>}</div></section>}
+    {view === 'practice-start' && practiceDraft && <section className="flow-page">
+      <FlowHeader title="开始实践" onBack={() => { setView(practiceDraft.returnView); setPracticeDraft(null) }}/>
+      <div className="flow-content"><ChatPracticeStart draft={practiceDraft.input} onStarted={openPractice}/></div>
+    </section>}
+    {view === 'practice-detail' && practiceId && <section className="flow-page">
+      <FlowHeader title="实践详情" onBack={openPractices}/>
+      <div className="flow-content"><ChatPracticeDetail key={practiceId} id={practiceId} initialPractice={selectedPractice}/></div>
+    </section>}
     {view === 'journal' && <section className="flow-page"><FlowHeader title="我的手帐" onBack={backToHome}/><div className="flow-content"><p className="flow-hint">{api.USE_MOCK?'浏览器演示记录':'由当前匿名会话的服务端接口读取'}</p>{state.journal.length===0?<article className="flow-card"><h2>还没有保存的记录</h2><p>完成一次探索与反馈后，可以把下一步保存到手帐。</p><button className="btn" onClick={()=>{backToHome();open(Panel.EXPLORE)}}>开始一次探索</button></article>:state.journal.map((entry,index)=><button className="flow-card flow-card-button" key={`${entry.time}-${index}`} onClick={()=>openJournal(entry)}><small>{entry.time ? new Date(entry.time).toLocaleDateString('zh-CN') : '已保存'}</small><h2>{entry.goal||'一次实践记录'}</h2><p>{entry.next}</p><span>查看记录　›</span></button>)}</div></section>}
     {view === 'journal-detail' && selectedJournal && <section className="flow-page"><FlowHeader title="手帐详情" onBack={()=>setView('journal')}/><div className="flow-content"><article className="flow-card"><small>目标</small><h2>{selectedJournal.goal}</h2><p><b>我试过</b><br/>{selectedJournal.tried}</p><p><b>看山的分析</b><br/>{selectedJournal.analysis}</p><p><b>下一步</b><br/>{selectedJournal.next}</p><small>{selectedJournal.time}</small></article><p className="flow-hint">发布、匿名和公开状态接口尚未接入；此记录保持私人。</p></div></section>}
-    {view === 'home' && <ConversationPanel open={state.panel === Panel.CHAT} onClose={close} {...conversation}/>}
+    {view === 'home' && <ConversationPanel open={state.panel === Panel.CHAT} onClose={close} onStartPractice={preparePractice} {...conversation}/>}
     {state.panel === Panel.EXPLORE && <ChatPanel onClose={close} onConfirm={startGoal} loading={stage === 'goal-loading'} exploring={stage === 'exploring'} goalDraft={goalDraft} onExplore={explore} error={error}/>}
     {state.panel === Panel.WINDOW && <WindowPanel onClose={close}/>}
     {state.panel === Panel.NOTE && <NotePanel cardMode={state.cardMode} onClose={close} note={state.note} fox={state.fox} cards={state.cards} error={error} onRetry={retry} mock={api.USE_MOCK} feedback={feedback} onFeedback={updateFeedback} goal={state.goal} onGoBackpack={() => open(Panel.BACKPACK)}/>}

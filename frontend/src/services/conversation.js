@@ -115,3 +115,25 @@ export async function postConversation({ requestId, content, conversationId, sig
 }
 
 export { ConversationApiError }
+
+const practicePath = '/api/conversation/practice'
+
+export async function listChatPractices(signal) {
+  const data = await request(practicePath, { signal })
+  return data.practices
+}
+
+export async function getChatPractice(id, signal) {
+  const data = await request(`${practicePath}?id=${encodeURIComponent(id)}`, { signal })
+  return data.practice
+}
+
+export async function startChatPractice(input, signal) {
+  const data = await request(practicePath, { signal, method: 'POST', body: JSON.stringify(input) })
+  return data.practice
+}
+
+export async function saveChatPracticeFeedback(id, feedback) {
+  const data = await request(practicePath, { method: 'PATCH', body: JSON.stringify({ id, feedback }) })
+  return data.practice
+}

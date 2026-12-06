@@ -390,3 +390,42 @@ test('Agent returns and restores a compact plan card and includes its steps in f
   await data(await handlers.POST(request({ requestId: 'card-details', content: '第二步怎么做？', conversationId: first.conversationId }, { cookie })))
   assert.match(answerContext.at(-1).content, /标出遗漏和错题/)
 })
+
+test('starting a practice from a saved chat plan is idempotent and scoped to its owner', async t => {
+  process.env.KANSHAN_AGENT_ENABLED = 'true'
+  t.after(() => delete process.env.KANSHAN_AGENT_ENABLED)
+  const cookie = await sessionCookie()
+  const other = await sessionCookie()
+  const routes = await import('../app/api/conversation/practice/route.ts')
+  const plan = { title: '复习错题', timing: '每天20分钟', followUp: '', sections: [
+    { title: '每天', steps: [{ label: '回忆', detail: '先复述昨天的三个知识点。' }] },
+  ] }
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { messages } = JSON.parse(options.body)
+    if (messages[0].content.includes('检索决策')) return modelReply('{"query":null,"memoryNumbers":[]}')
+    if (messages[0].content.includes('提取长期记忆')) return modelReply('{"memories":[]}')
+    return modelReply(JSON.stringify({ answer: '可以开始了。', sourceNumbers: [], plan }))
+  })
+  const turn = await data(await handlers.POST(request({ requestId: 'practice-plan', content: '帮我列一个复习计划。' }, { cookie })))
+  const body = { conversationId: turn.conversationId, messageId: turn.assistantMessage.messageId, firstAction: '闭卷写出两个知识点。', title: '客户端标题' }
+  const req = (method, identity, value, query = '') => new Request('http://localhost/api/conversation/practice' + query, {
+    method, headers: { cookie: identity, 'Content-Type': 'application/json' }, body: value && JSON.stringify(value),
+  })
+  assert.equal((await routes.POST(req('POST', other, body))).status, 404)
+  const started = await data(await routes.POST(req('POST', cookie, body)))
+  assert.equal(started.practice.title, plan.title)
+  assert.equal(started.practice.firstAction, body.firstAction)
+  assert.equal((await data(await routes.POST(req('POST', cookie, body)))).practice.id, started.practice.id)
+  assert.equal((await data(routes.GET(req('GET', cookie)))).practices.length, 1)
+  assert.deepEqual((await data(routes.GET(req('GET', other)))).practices, [])
+  const query = `?id=${started.practice.id}`
+  assert.equal(routes.GET(req('GET', other, null, query)).status, 404)
+  const feedback = { id: started.practice.id, feedback: '顺利写出了两条。' }
+  assert.equal((await routes.PATCH(req('PATCH', other, feedback))).status, 404)
+  await data(await routes.PATCH(req('PATCH', cookie, feedback)))
+  assert.equal((await data(routes.GET(req('GET', cookie, null, query)))).practice.feedback, feedback.feedback)
+  const reopened = createStore(dbPath)
+  try {
+    assert.equal(reopened.getConversationPractice(cookie.split('=')[1], started.practice.id).feedback, feedback.feedback)
+  } finally { reopened.close() }
+})

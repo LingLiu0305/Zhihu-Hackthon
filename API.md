@@ -73,6 +73,12 @@
 - 仅在 Next.js 开发模式下对新提交发送 `X-Kanshan-Agent-Debug: 1`，可在 `data.debug` 查看匿名标签、检索状态与词条、候选来源、实际选择的记忆、写入的记忆、摘要状态及模型调用耗时。重放仍返回原回答和来源。生产响应无调试字段。
 - 搜索失败或无结果时，回复说明检索状态且不附虚构来源。模型失败时返回既有结构化错误，未完成消息不进入 GET 历史。同一条消息超时后使用原 `requestId` 重试。
 
+### 从计划卡开始实践
+
+- `POST /api/conversation/practice` 接收 `conversationId`、`messageId` 和用户确认的 `firstAction`（1–300 字）。旧计划可同时传 `title` 和 `timing`。使用当前匿名 Cookie 校验助手消息归属，同一消息重复提交返回同一条 `{ practice }`。
+- `GET /api/conversation/practice` 返回当前用户的 `{ practices }`，传 `?id=<practiceId>` 读取单条。在 H5 中可从「双背包 → 我的实践」返回详情。
+- `PATCH /api/conversation/practice` 接收 `{ id, feedback }`，更新这次实践的记录并返回 `{ practice }`。实践包含首次行动、启动时间、原计划快照（新消息）和可更新的反馈。SQLite v6 新增聊天实践表。
+
 ## 双方确认的目标契约
 
 ### 1. `POST /api/goal` — 确认共同目标
