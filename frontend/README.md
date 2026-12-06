@@ -1,5 +1,7 @@
 # 看山雪屋前端（1205 联调预览）
 
+最新蓝白高保真接入的页面映射、素材来源、真实服务边界和验收记录见 [HIGHFI-1206.md](./HIGHFI-1206.md)。预览仍为 http://127.0.0.1:5177/ ，本轮改动尚未提交。
+
 ## 1206 当前整合（优先于下方历史说明）
 
 分支 `work/d-1206-integration` 从 `71a9625` 快进至 E 的 `808cf6f`，复用其实践接口与前端适配。`VITE_PRACTICES_USE_MOCK` 独立控制实践数据：只有精确值 `true` 使用旧本地演示，默认连接 GET/PUT/DELETE `/api/practices`。检索仍沿用 `VITE_USE_MOCK`；普通聊天始终连接 conversation，不自动变为演示回复。旧本地实践不自动上传。

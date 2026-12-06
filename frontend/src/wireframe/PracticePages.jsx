@@ -31,8 +31,8 @@ export function PracticeList({ items, filter, setFilter, open }) {
       {filters.map(value => <label className="wf-choice" key={value}><input type="checkbox" checked={draft.includes(value)} onChange={() => setDraft(previous => previous.includes(value) ? previous.filter(item => item !== value) : [...previous, value])}/>{value}</label>)}
       <Button onClick={() => setDraft([])}>重置为全部</Button><Button primary onClick={() => { setFilter(draft); setChoosing(false) }}>确认筛选</Button>
     </Sheet>}
-    {items.filter(belongsToFilter).map(item => <Card key={item.id}>
-      <h2>{item.title}</h2><p>{item.action}</p>{item.status === 'paused' && <small className="wf-tag">已搁置 · 暂停关心，仍在进行中</small>}
+    {items.filter(belongsToFilter).map(item => <Card key={item.id} className="wf-practice-list-item">
+      <div className="wf-plan-heading"><h2>{item.title}</h2><small className="wf-tag">{statuses[item.status]}</small></div><p>{item.action}</p>{item.status === 'paused' && <small>暂停关心，仍在进行中</small>}
       <Button onClick={() => open(item.id)}>查看这次实践</Button>
     </Card>)}
     {!items.some(belongsToFilter) && <p className="wf-muted">这里暂时没有{filter}的实践。</p>}

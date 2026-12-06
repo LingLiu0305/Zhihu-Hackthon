@@ -1,0 +1,20 @@
+/* RNK2xNH6IdKAARzEFW17tX / 223:13401. Shared visual tokens, not business state. */
+:root {
+  --hf-brand: #1768df;
+  --hf-surface: #fff;
+  --hf-secondary: #f4f5f7;
+  --hf-ink: #20252b;
+  --hf-muted: #68717d;
+  --hf-accent: #dce8f9;
+  --hf-line: #e8ecf2;
+  --hf-soft: #eff5fe;
+  --hf-space-xs: 8px;
+  --hf-space-sm: 12px;
+  --hf-space-md: 16px;
+  --hf-space-lg: 24px;
+  --hf-radius-card: 18px;
+  --hf-radius-button: 14px;
+  --hf-radius-tag: 6px;
+  --hf-shadow: 0 8px 40px #20252b26;
+  --hf-font: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
