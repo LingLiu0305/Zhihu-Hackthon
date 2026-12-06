@@ -107,7 +107,7 @@ export function conversationReducer(state, action) {
       const sessions = {
         ...state.sessions,
         [key]: { ...state.sessions[key], draft: state.conversation.draft, draftRevision: state.conversation.draftRevision, readScrollTop: state.conversation.readScrollTop, pending: state.conversationStatus.pendingMessage || state.sessions[key]?.pending || null },
-        [NEW_SESSION]: { draft: state.conversation.draft, draftRevision: state.conversation.draftRevision, readScrollTop: 0, pending: null },
+        [NEW_SESSION]: { draft: state.conversation.draft || state.conversationStatus.pendingMessage?.content || '', draftRevision: state.conversation.draftRevision, readScrollTop: 0, pending: null },
       }
       const next = sessions[NEW_SESSION]
       return {
@@ -201,7 +201,7 @@ export function useConversation() {
       dispatch({ type: 'restore-failure', error: error.message || '\u6062\u590d\u5bf9\u8bdd\u5931\u8d25\uff0c\u8bf7\u91cd\u8bd5\u3002', code: error.code })
     } finally {
       if (controller.current === requestController) controller.current = null
-      restorePromise.current = false
+      if (requestGeneration === generation.current) restorePromise.current = false
     }
   }, [state.conversation.conversationId, state.conversationStatus.pendingMessage, state.conversationStatus.status, state.sessions])
 

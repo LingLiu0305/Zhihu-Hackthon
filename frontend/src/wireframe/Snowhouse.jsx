@@ -6,7 +6,7 @@ import { ChatPracticeDetail, ChatPracticeStart } from '../components/ChatPractic
 import PracticeSources from '../components/PracticeSources.jsx'
 import PracticeCompanion from '../components/PracticeCompanion.jsx'
 import { practiceCompanion } from '../practiceCompanion.js'
-import { Button, Card, Composer, Field, Sheet, Tabs } from './ui.jsx'
+import { Button, Card, BagChoice, Composer, Field, Sheet, Tabs } from './ui.jsx'
 import { PlanFields, PracticeDetail, PracticeList, ReviewPage, SharePage, shareLabels } from './PracticePages.jsx'
 import useConversation, { useStoredState } from './useConversation.js'
 import { useConversation as useMainConversation } from '../state/useConversation.js'
@@ -15,6 +15,7 @@ import usePractices, { PRACTICES_USE_MOCK } from './usePractices.js'
 import { newId } from './id.js'
 import SnowhouseScene from './SnowhouseScene.jsx'
 import { highfiAssets } from '../highfiAssets.js'
+import { coreAssets, devToolsEnabled } from '../coreAssets.js'
 import './snowhouse.css'
 
 const demoSource = { id: 'reading-demo', title: '阅读和休息', summary: '按内容段落安排休息，而不是固定铃声。', demo: true }
@@ -106,8 +107,8 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     setReadScrollTop: remoteConversation.setReadScrollTop,
   }
   useEffect(() => {
-    if ((name === 'chat' && !scopedChat) || name === 'history') remoteConversation.openConversation()
-  }, [name, scopedChat])
+    if (((name === 'chat' && !scopedChat) || name === 'history') && remoteStatus.status === 'idle') remoteConversation.openConversation()
+  }, [name, scopedChat, remoteStatus.status])
   const practiceThread = useConversation(scopedChat, demoChat ? 'demo' : 'live', 'discussion:' + (item?.id || source?.id || 'unscoped'))
   const thread = scopedChat ? practiceThread : normalThread
   const draft = notebook.drafts.import
@@ -400,7 +401,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
   let contents
   switch (name) {
     case 'home':
-      contents = <SnowhouseScene away={away} unread={unread.length} noteStatus={noteStatus}
+      contents = <SnowhouseScene away={away} returned={fox === 'returned'} unread={unread.length} noteStatus={noteStatus}
         onCare={!away && active ? () => go('follow', { id: active.id }) : undefined}
         onOpen={{
           chat: () => chat(),
@@ -411,14 +412,14 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
       actions = composer
       break
     case 'notice':
-      contents = <><h2>{noteStatus.title}</h2><p className="wf-muted">{noteStatus.text}</p><div className="wf-map-wrap"><img className="wf-map" src={highfiAssets.map} alt="探索路线：雪屋出发、雪松林遇见同路人、问答树屋听不同看法、带经验回家"/></div><Card><small>查看便签不会清除经验未读状态。</small>
+      contents = <><div className="wf-notice-paper"><img src={coreAssets['notice-paper'].src} alt=""/><div><h2>{noteStatus.title}</h2><p>{noteStatus.text}</p></div></div><div className="wf-map-wrap"><img className="wf-map" src={highfiAssets.map} alt="探索路线：雪屋出发、雪松林遇见同路人、问答树屋听不同看法、带经验回家"/>{fox === 'returned' && exploreId && <img className="wf-map-marker" src={coreAssets['map-marker'].src} alt="本轮探索已完成，回到雪屋"/>}</div><Card>
         {fox === 'exploring' && <p>{retrievalNote?.currentTask || '正在等待后台探索状态。'}</p>}
         {fox === 'returned' && <p>{currentUnread.length ? '本次经验已入包，逐条查看详情后才标为已读。' : '本次任务已完成，暂无本轮未读经验。'}</p>}
         {experiences.length > 0 && <Button primary onClick={() => enterBag(bagTabs[1], '我的问题', currentUnread.length ? exploreId : undefined)}>{currentUnread.length ? '查看本次收获' : '查看历史收获'}</Button>}</Card></>
       break
     case 'bags':
-      contents = <><Card><img className="wf-bags-image" src={highfiAssets.backpack} alt=""/><h2>我的背包</h2><p>我的问题与实践</p><Button primary onClick={() => enterBag(bagTabs[0])}>打开我的背包</Button></Card>
-        <Card><img className="wf-bags-image" src={highfiAssets.backpack} alt=""/><h2>看山的背包</h2><p>带回的知乎经验{unread.length ? ' · ' + unread.length + ' 条未读' : ''}</p><Button primary onClick={() => enterBag(bagTabs[1])}>打开看山的背包</Button></Card></>
+      contents = <><BagChoice title="我的背包" detail="我的问题与实践" image={highfiAssets.backpack} onClick={() => enterBag(bagTabs[0])}/>
+        <BagChoice title="看山的背包" detail={'带回的知乎经验' + (unread.length ? ' · ' + unread.length + ' 条未读' : '')} image={coreAssets['fox-bag'].src} onClick={() => enterBag(bagTabs[1])}/></>
       break
     case 'history':
       contents = <>
@@ -436,8 +437,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
       break
     case 'chat':
       contents = <>
-        {scopedChat && <Card><small>{demoChat ? '本地模拟对话 · 非真实 AI' : '独立关联会话 · 服务端文字对话'}</small>
-          <p>这段对话按当前实践或经验单独保存。服务端对话接口只接收文字，不会自动读取实践数据。</p>
+        {scopedChat && <Card><small>{demoChat ? '模拟讨论' : '这次实践的讨论'}</small>
           <label className="wf-choice"><input type="checkbox" checked={includeContext} onChange={event => setIncludeContext(event.target.checked)}/>
             本次发送时附上当前页面的实践/经验名称、方法和最近反馈</label>
         </Card>}
@@ -740,15 +740,15 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
         </Card>)}
         <small>旧版实践手帐保存在当前浏览器。</small>
         <div className="wf-journal-grid">
-        {notebook.practices.filter(practice => practice.review && (practice.journalStatus === 'ready' || !practice.journalStatus)).map(practice => <div key={practice.id} className="wf-journal-item"><div className="wf-row"><img className="wf-cover" src={highfiAssets.cover} alt="实践手帐封面"/><h2>{practice.title}</h2></div>
-          <small>私人手帐 · 本地保存</small><p><Button onClick={() => go('entry', { id: practice.id })}>打开手帐</Button></p></div>)}
+        {notebook.practices.filter(practice => practice.review && (practice.journalStatus === 'ready' || !practice.journalStatus)).map(practice => <button type="button" key={practice.id} className="wf-journal-item wf-journal-cover-button" onClick={() => go('entry', { id: practice.id })}><img className="wf-cover" src={coreAssets['journal-cover'].src} alt="简约手帐封面"/><h2>{practice.title}</h2>
+          <small>{practice.endedAt ? new Date(practice.endedAt).toLocaleDateString('zh-CN') : '日期未记录'}</small><small>私人手帐 · 本地保存</small>{practice.sharing && practice.sharing !== 'private' && <small>{shareLabels[practice.sharing]}</small>}</button>)}
         </div>
         {!agentJournal.length && !notebook.practices.some(practice => practice.review && (practice.journalStatus === 'ready' || !practice.journalStatus)) && <p className="wf-muted">还没有实践手帐。</p>}
-        <Button onClick={() => legacy('journal')}>查看之前的观察手账</Button></>
+        <Button className="wf-text-link" onClick={() => legacy('journal')}>查看之前的观察手账</Button></>
       break
     case 'entry':
       if (!item?.review || (item.journalStatus && item.journalStatus !== 'ready')) break
-      contents = <><h2>{item.title}</h2><small>私人 · 手帐内容与个人感想仅本地保存</small><Card><small>本地拼装的实践回顾 · 非模型整理</small><p>{item.review.summary}</p><p>是否尝试：{item.review.attempted}；适用感受：{item.review.result}；下一步：{item.review.next}</p></Card>
+      contents = <><h2>{item.title}</h2><small>私人 · 本地保存</small><section className="wf-journal-paper"><img src={coreAssets['journal-page'].src} alt=""/><Card><small>实践记录汇总 · 非模型整理</small><p className="wf-pre">{item.review.summary}</p><p>是否尝试：{item.review.attempted}；适用感受：{item.review.result}；下一步：{item.review.next}</p></Card></section>
         <Button onClick={() => go('practice', { id })}>查看完整实践与真实记录</Button>
         {item.sharing === 'published' && <small>这是你的自行标记，尚未获得知乎系统核验。</small>}
         <Field label="我的个人感想 · 默认私人" multiline value={item.privateDraft} onChange={event => editLocal({ privateDraft: event.target.value })}/>
@@ -796,10 +796,10 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
         <img src={'/assets/wireframe/' + (fromHome ? 'home' : 'back') + '.svg'} alt=""/>
       </button>}
       <h1>{page.title || titles[name]}</h1>
-      {name === 'home' && <button className="wf-mode wf-demo-entry" onClick={demoMenu}>内容演示</button>}
-      {name === 'chat' && <div className="wf-mode">{demoChat ? '本地模拟对话' : '服务端文字对话'}</div>}
-      {['plan','practice','record','follow','adjust','review'].includes(name) && <div className="wf-mode">{PRACTICES_USE_MOCK ? '本地演示实践' : '服务端实践 · 草稿本地保存'}</div>}
-      {['zhihu','done','entry','share'].includes(name) && <div className="wf-mode">本地草稿 / 内容演示</div>}
+      {name === 'home' && devToolsEnabled && <button className="wf-mode wf-demo-entry" onClick={demoMenu}>内容演示</button>}
+      {name === 'chat' && demoChat && <div className="wf-mode">本地模拟对话</div>}
+      {['plan','practice','record','follow','adjust','review'].includes(name) && <div className="wf-mode">{PRACTICES_USE_MOCK ? '本地演示' : '实践已连接 · 草稿本地保存'}</div>}
+      {['zhihu','done','entry','share'].includes(name) && <div className="wf-mode">{name === 'zhihu' ? '内容演示' : name === 'share' ? '公开草稿 · 尚未发布' : '手帐本地保存'}</div>}
       {name === 'chat' && <button className="wf-more" onClick={chatMenu} aria-label="更多操作" aria-haspopup="dialog">···</button>}
     </header>
     <div className={'wf-body wf-body-' + name} ref={body} onScroll={event => {
@@ -809,7 +809,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
       {remotePractices.loading && ((name === 'bag' && myTab === '我的实践') || name === 'plan') && <p role="status">正在加载实践…</p>}
       {remotePractices.saving && <p role="status">正在保存实践…</p>}
       {!sheet && practiceError}
-      <div style={{ display: 'contents' }} inert={practiceLocked ? '' : undefined}>
+      <div className="wf-content-flow" style={{ display: 'contents' }} inert={practiceLocked ? '' : undefined}>
         {(storageError || practiceThread.storageError || remotePractices.storageError || toast) &&
           <p role={storageError || practiceThread.storageError || remotePractices.storageError ? 'alert' : 'status'}>{storageError || practiceThread.storageError || remotePractices.storageError ? '无法写入本地存储，输入仍留在页面；请检查浏览器存储后重试。' : toast}</p>}
         {id && !item && ['practice', 'plan', 'record', 'follow', 'adjust', 'review', 'done', 'entry', 'share'].includes(name)
