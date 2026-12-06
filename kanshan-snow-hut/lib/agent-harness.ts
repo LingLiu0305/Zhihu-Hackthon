@@ -74,7 +74,7 @@ export function decideTurn(input: {
     if (quote.length >= 2 && quote.length <= 180 && latestUserText(content).includes(quote)) facts[kind] = { quote, messageId: userMessageId };
   }
   const next = { ...state, revision: state.revision + 1, facts };
-  if (policy.mode === "decline") return { state: { ...next, phase: "DISCOVERY" as const, facts: {}, version: null, confirmedVersionId: null }, actual: "reply", blocked: action === "reply" ? null : "USER_DECLINED" };
+  if (policy.mode === "decline") return { state: { ...next, phase: "DISCOVERY" as const, facts: {}, version: null, confirmedVersionId: null, exploration: undefined }, actual: "reply", blocked: action === "reply" ? null : "USER_DECLINED" };
   if (input.plan || action === "generate_plan" || action === "revise_plan") {
     const revision = policy.mode === "revise";
     const authorized = (policy.mode === "generate" && action === "generate_plan") || (revision && action === "revise_plan");
@@ -88,7 +88,7 @@ export function decideTurn(input: {
       planId: parent?.planId ?? versionId, versionId, number: (parent?.number ?? 0) + 1,
       parentVersionId: parent?.versionId ?? null, sourceMessageId: userMessageId,
     };
-    return { state: { ...next, phase: "PLAN_REVIEW" as const, version, confirmedVersionId: null }, actual: action, blocked: null, plan };
+    return { state: { ...next, phase: "PLAN_REVIEW" as const, version, confirmedVersionId: null, exploration: undefined }, actual: action, blocked: null, plan };
   }
   if (action === "propose_plan") {
     const ready = facts.goal && (facts.constraint || facts.firstStep);

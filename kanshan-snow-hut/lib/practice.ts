@@ -26,7 +26,7 @@ export type PracticeInput = {
   review?: Review;
 };
 
-export type PracticeDocument = PracticeInput & { revision: number; agentLinked?: boolean };
+export type PracticeDocument = PracticeInput & { revision: number; agentLinked?: boolean; agentJournalSaved?: boolean };
 
 function text(value: unknown, field: string, max: number, blank = false) {
   if (typeof value !== "string" || value.length > max || (!blank && !value.trim())) {

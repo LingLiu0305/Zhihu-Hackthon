@@ -45,6 +45,10 @@ export function GET(request: Request) {
 export async function POST(request: Request) {
   const body = await readJson(request);
   return respond(request, sessionId => {
+    if (isRecord(body) && body.action === "prepare_review") {
+      const id = field(body.id, 64);
+      return id ? practiceResponse(store.preparePracticeReview(sessionId, id)) : apiFailure("BAD_REQUEST", "请提供实践编号。");
+    }
     if (isRecord(body) && body.previousPracticeId !== undefined) {
       const previousPracticeId = field(body.previousPracticeId, 64);
       const firstAction = field(body.firstAction, 400);

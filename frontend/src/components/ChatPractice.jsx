@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { getChatPractice, listChatPractices, saveChatPracticeFeedback, startChatPractice } from '../services/conversation.js'
+import { getChatPractice, listChatPractices, prepareChatPracticeReview, saveChatPracticeFeedback, startChatPractice } from '../services/conversation.js'
 import ConversationPlanCard from './ConversationPlanCard.jsx'
 import ChatPracticeReview from './ChatPracticeReview.jsx'
 import ChatPracticeKnowledge from './ChatPracticeKnowledge.jsx'
@@ -85,7 +85,7 @@ export function ChatPracticeList({ onOpen }) {
   ))
 }
 
-export function ChatPracticeDetail({ id, initialPractice, focusReview, onJournalSaved }) {
+export function ChatPracticeDetail({ id, initialPractice, focusReview, prepareReview, finishReview, onJournalSaved }) {
   const [practice, setPractice] = useState(initialPractice)
   const [feedback, setFeedback] = useState(initialPractice?.feedback ?? '')
   const [error, setError] = useState('')
@@ -93,23 +93,25 @@ export function ChatPracticeDetail({ id, initialPractice, focusReview, onJournal
   const [saved, setSaved] = useState(false)
   const feedbackField = useRef(null)
   const reviewHeading = useRef(null)
+  const hasPractice = Boolean(practice)
   const hasFeedback = Boolean(practice?.feedback)
   useEffect(() => {
-    if (focusReview && hasFeedback) reviewHeading.current?.focus()
-  }, [focusReview, hasFeedback])
+    if (focusReview && hasPractice) (hasFeedback ? reviewHeading : feedbackField).current?.focus()
+  }, [focusReview, hasPractice, hasFeedback])
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     if (initialPractice) return
     const controller = new AbortController()
-    getChatPractice(id, controller.signal).then(practice => {
+    const load = prepareReview ? prepareChatPracticeReview : getChatPractice
+    load(id, controller.signal).then(practice => {
       setPractice(practice)
       setFeedback(practice.feedback)
     }).catch(error => {
       if (!controller.signal.aborted) setError(error.message)
     })
     return () => controller.abort()
-  }, [id, initialPractice, attempt])
+  }, [id, initialPractice, attempt, prepareReview])
 
   function updatePractice(updated) {
     setPractice(current => current?.feedbackRevision > updated.feedbackRevision
@@ -140,6 +142,12 @@ export function ChatPracticeDetail({ id, initialPractice, focusReview, onJournal
       <button className="btn" onClick={() => { setError(''); setAttempt(attempt + 1) }}>重试</button>
     </div>
   ) : <p role="status" className="flow-hint">正在读取实践…</p>
+
+  if (practice.journalEntry) return <article className="flow-card">
+    <h2>{practice.title}</h2>
+    <p>这次实践已结束，复盘已存入私人手帐。</p>
+    <button type="button" className="btn" onClick={() => onJournalSaved(practice.journalEntry)}>打开手帐</button>
+  </article>
 
   const companion = practiceCompanion({ status: practice.status, action: practice.firstAction, feedback: practice.feedback })
   return (
@@ -173,7 +181,7 @@ export function ChatPracticeDetail({ id, initialPractice, focusReview, onJournal
       {companion?.action === 'review' && <PracticeCompanion prompt={companion} onContinue={() => reviewHeading.current?.focus()} />}
       <ChatPracticeKnowledge practice={practice} onUpdate={updatePractice} />
       {practice.feedback && <ChatPracticeReview headingRef={reviewHeading} key={practice.feedbackRevision} practice={practice}
-        disabled={busy || feedback.trim() !== practice.feedback} onJournalSaved={onJournalSaved} />}
+        disabled={busy || feedback.trim() !== practice.feedback} finish={finishReview} onJournalSaved={onJournalSaved} />}
       {practice.plan && <details className="flow-card chat-practice-original">
         <summary>查看原计划</summary>
         <ConversationPlanCard plan={practice.plan} />

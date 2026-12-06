@@ -760,6 +760,11 @@ test('E02–E08/E11/E12 proposal, revision, confirmation, restart, and practice 
   assert.equal((await practice.POST(make(start))).status, 409)
   const confirmed = await data(await practice.POST(make(confirm)))
   assert.equal(confirmed.harness.confirmedVersionId, v2.versionId)
+  const automatic = confirmed.harness.exploration
+  assert.equal(automatic.versionId, v2.versionId)
+  assert.equal(routeStore.getExploration(cookie.split('=')[1], automatic.exploreId).status, 'exploring')
+  assert.equal(routeStore.getExploration(other.split('=')[1], automatic.exploreId), null)
+  assert.deepEqual((await data(await practice.POST(make(confirm)))).harness.exploration, automatic)
   const reopened = createStore(dbPath)
   try {
     const sessionId = cookie.split('=')[1]
@@ -769,10 +774,12 @@ test('E02–E08/E11/E12 proposal, revision, confirmation, restart, and practice 
   const restored = await data(handlers.GET(request(null, { cookie, conversationId })))
   assert.equal(restored.harness.phase, 'PLAN_REVIEW')
   assert.equal(restored.harness.confirmedVersionId, v2.versionId)
+  assert.deepEqual(restored.harness.exploration, automatic)
   assert.equal((await practice.POST(make(start, other))).status, 404)
   const [first, retry] = await Promise.all([practice.POST(make(start)).then(data), practice.POST(make(start)).then(data)])
   assert.equal(first.practice.id, retry.practice.id)
   assert.equal(first.practice.planVersion.versionId, v2.versionId)
+  assert.equal(first.practice.exploreId, automatic.exploreId)
   assert.equal(first.practice.plan.sections[0].steps[1].detail, changed.sections[0].steps[1].detail)
   assert.equal((await data(handlers.GET(request(null, { cookie, conversationId })))).harness.phase, 'PRACTICING')
 })
@@ -797,4 +804,39 @@ test('E10 invalid structured action is retryable and cannot change an existing c
   assert.equal(history.messages.length, 2)
   invalid = false
   assert.equal((await data(await handlers.POST(request(next, { cookie })))).harness.revision, first.harness.revision + 1)
+})
+
+test('a native practice closes through AI review on the same shared record', async t => {
+  const cookie = await sessionCookie()
+  const foreign = await sessionCookie()
+  const owner = cookie.split('=')[1]
+  const id = 'native-ai-review'
+  const timestamp = new Date().toISOString()
+  const base = { id, title: '晚上阅读', action: '只读一页', versions: [] }
+  routeStore.savePractice(owner, { ...base, status: 'ready', records: [] }, 0)
+  routeStore.savePractice(owner, {
+    ...base, status: 'active', startedAt: timestamp,
+    records: [{ id: 'read-note', text: '第一晚读了一页，第二晚太累。', time: timestamp, version: 1 }],
+  }, 1)
+  const practice = await import('../app/api/conversation/practice/route.ts')
+  const review = await import('../app/api/conversation/practice/review/route.ts')
+  const req = (body, method = 'POST', identity = cookie) => new Request('http://localhost/api/conversation/practice', {
+    method, headers: { cookie: identity, 'Content-Type': 'application/json' }, body: JSON.stringify({ id, ...body }),
+  })
+  assert.equal((await practice.POST(req({ action: 'prepare_review' }, 'POST', foreign))).status, 404)
+  const prepared = await data(await practice.POST(req({ action: 'prepare_review' })))
+  assert.equal(prepared.practice.id, id)
+  assert.equal(prepared.practice.feedback, '第一晚读了一页，第二晚太累。')
+  assert.equal((await data(await practice.POST(req({ action: 'prepare_review' })))).practice.id, id)
+  t.mock.method(globalThis, 'fetch', async () => modelReply('{"analysis":"你试过一页，第二晚比较累。","next":"累的时候试读半页。","usedCardIds":[]}'))
+  const drafted = await data(await review.POST(req({})))
+  const draft = { analysis: drafted.practice.review.analysis, next: drafted.practice.review.next, feedbackRevision: drafted.practice.feedbackRevision, finish: true }
+  const saved = await data(await review.PUT(req(draft, 'PUT')))
+  assert.equal(saved.practice.status, 'ended')
+  assert.equal(saved.entry.practiceId, id)
+  const [shared] = routeStore.listPractices(owner)
+  assert.equal(shared.id, id)
+  assert.equal(shared.status, 'ended')
+  assert.equal(shared.agentJournalSaved, true)
+  assert.deepEqual((await data(await review.PUT(req(draft, 'PUT')))).entry, saved.entry)
 })

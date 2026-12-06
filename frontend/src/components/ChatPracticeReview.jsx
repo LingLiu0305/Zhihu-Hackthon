@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { generateChatPracticeReview, saveChatPracticeJournal } from '../services/conversation.js'
 import PracticeSources from './PracticeSources.jsx'
 
-export default function ChatPracticeReview({ practice, disabled, headingRef, onJournalSaved }) {
+export default function ChatPracticeReview({ practice, disabled, headingRef, finish, onJournalSaved }) {
   const [draft, setDraft] = useState(practice.review)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
@@ -19,7 +19,7 @@ export default function ChatPracticeReview({ practice, disabled, headingRef, onJ
     try {
       if (draft) {
         const { entry } = await saveChatPracticeJournal({
-          id: practice.id, feedbackRevision: practice.feedbackRevision, analysis: draft.analysis, next: draft.next,
+          id: practice.id, feedbackRevision: practice.feedbackRevision, analysis: draft.analysis, next: draft.next, finish,
         }, controller.signal)
         if (!controller.signal.aborted) onJournalSaved(entry)
       } else {
@@ -51,7 +51,7 @@ export default function ChatPracticeReview({ practice, disabled, headingRef, onJ
       {error && <p role="alert">{error}</p>}
       <button type="submit" className="btn"
         disabled={disabled || Boolean(busy) || Boolean(draft && (!draft.analysis.trim() || !draft.next.trim()))}>
-        {busy === 'review' ? '看山正在复盘…' : busy === 'save' ? '正在保存…' : draft ? '保存到我的手帐' : '请看山复盘'}
+        {busy === 'review' ? '看山正在复盘…' : busy === 'save' ? '正在保存…' : draft ? (finish ? '结束实践并保存手帐' : '保存到我的手帐') : '请看山复盘'}
       </button>
     </form>
   )

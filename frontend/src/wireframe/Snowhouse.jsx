@@ -4,6 +4,7 @@ import { confirmChatPlan, listChatPracticeJournal } from '../services/conversati
 import ConversationPlanCard from '../components/ConversationPlanCard.jsx'
 import { ChatPracticeDetail, ChatPracticeStart } from '../components/ChatPractice.jsx'
 import PracticeSources from '../components/PracticeSources.jsx'
+import PlanExploration from '../components/PlanExploration.jsx'
 import PracticeCompanion from '../components/PracticeCompanion.jsx'
 import { practiceCompanion } from '../practiceCompanion.js'
 import { Button, Card, Composer, Field, Sheet, Tabs } from './ui.jsx'
@@ -211,6 +212,20 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
       ...(planVersion && { versionId: planVersion.versionId }),
       firstAction: [first.label, first.detail].filter(Boolean).join('：').slice(0, 300),
     } })
+  }
+
+  async function retryPlanExploration(versionId) {
+    const { conversationId, setHarness } = thread
+    try {
+      setHarness(conversationId, await confirmChatPlan(conversationId, versionId))
+    } catch (error) {
+      setToast(error.message)
+    }
+  }
+
+  function openPracticeReview(practiceId) {
+    if (PRACTICES_USE_MOCK) go('review', { id: practiceId })
+    else go('agent-practice', { id: practiceId, prepareReview: true, finishReview: true, focusReview: true })
   }
 
   function promptPlanReply(text) {
@@ -474,6 +489,9 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
           </details>}
           </article>
         })}
+        {thread.harness?.exploration && <PlanExploration
+          key={thread.harness.exploration.exploreId || thread.harness.exploration.versionId}
+          {...thread.harness.exploration} retry={() => retryPlanExploration(thread.harness.exploration.versionId)}/>}
         {thread.harness?.phase === 'PROPOSAL' && !thread.pending && !thread.sending && <div className="wf-actions">
           <Button onClick={() => promptPlanReply('一起制定')}>一起制定计划</Button>
           <Button onClick={() => promptPlanReply('先聊聊')}>先聊聊</Button>
@@ -619,7 +637,8 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
       contents = <>
         <Button onClick={() => { remotePractices.reload(); go('practice', { id }) }}>在我的实践里打开</Button>
         <ChatPracticeDetail key={id} id={id} initialPractice={page.initialPractice} focusReview={page.focusReview}
-          onJournalSaved={entry => go('agent-entry', { entry })}/>
+          prepareReview={page.prepareReview} finishReview={page.finishReview}
+          onJournalSaved={entry => { remotePractices.reload(); go('agent-entry', { entry }) }}/>
       </>
       break
     case 'agent-entry':
@@ -647,9 +666,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
             else if (nativeAdjustment) go('follow', { id })
             else go('agent-practice', { id, focusReview: true })
           }}/>}
-          {item.agentLinked && item.status === 'ended' &&
-            <Button onClick={() => go('agent-practice', { id })}>查看看山的复盘</Button>}
-          <PracticeDetail item={item} go={go} edit={edit} openChat={chat} confirm={setSheet} live={!PRACTICES_USE_MOCK} onEdit={() => go('plan', { id })} remove={() => {
+          <PracticeDetail item={item} go={go} edit={edit} openReview={() => openPracticeReview(id)} openChat={chat} confirm={setSheet} live={!PRACTICES_USE_MOCK} onEdit={() => go('plan', { id })} remove={() => {
           const undo = revision => {
             back()
             setSheet({ title: '实践已删除', text: '如需恢复这份未开始的实践，请点击撤销。', label: '撤销删除', action: () => {
@@ -678,8 +695,8 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
         <Field label="记下一点真实情况" multiline value={item.recordDraft} onChange={event => { setRecordSaved(false); editLocal({ recordDraft: event.target.value }) }}/>
         <small>写一项观察、感受或困难就好。</small><p><Button onClick={() => chat({ id })}>也可以和看山说说</Button></p></>
       actions = recordSaved ? footer(<>
-        {item.agentLinked && <Button primary onClick={() => go('agent-practice', { id, focusReview: true }, true)}>带着这条记录去复盘</Button>}
-        <Button primary={!item.agentLinked} onClick={back}>返回这次实践</Button>
+        {!PRACTICES_USE_MOCK && <Button primary onClick={() => go('agent-practice', { id, prepareReview: true, focusReview: true }, true)}>带着这条记录去复盘</Button>}
+        <Button primary={PRACTICES_USE_MOCK} onClick={back}>返回这次实践</Button>
       </>) : footer(<><Button primary disabled={!item.recordDraft.trim()} onClick={() => {
         const record = { id: newId(), text: item.recordDraft.trim(), time: new Date().toISOString(), version: item.versions.length + 1 }
         edit(previous => ({ ...appendRecord(previous, record), recordDraft: '', careDeferredUntil: 0 }), () => setRecordSaved(true))
@@ -694,7 +711,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
           {item.status === 'active' && <Button onClick={() => setSheet({ title: '搁置这次实践？', text: '会保留这次实践与已有记录。', action: () => {
             edit({ status: 'paused' }, () => returnToPractice(id))
           } })}>先搁置</Button>}
-          <Button onClick={() => go('review', { id })}>结束并复盘</Button>
+          <Button onClick={() => openPracticeReview(id)}>结束并复盘</Button>
           <Button onClick={() => { edit({ careDeferredUntil: Date.now() + (careIntervalMs(item.frequency) || 86400000) }, back) }}>晚些再关心我</Button>
         </div>
         <Card><small>带回的经验 · 演示</small><p>读累时先缩小范围，以读完两段为一次尝试。</p></Card>

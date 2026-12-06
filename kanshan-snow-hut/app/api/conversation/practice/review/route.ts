@@ -94,11 +94,10 @@ export async function PUT(request: Request) {
     if (!id || !analysis || !next || typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1) {
       return apiFailure("BAD_REQUEST", "请填写不超过 800 字的复盘和不超过 400 字的下一步。");
     }
-    const { entry, practice } = store.saveConversationPracticeJournal(sessionId, id, revision, { analysis, next });
+    const { entry, practice } = store.saveConversationPracticeJournal(sessionId, id, revision, { analysis, next }, body.finish === true);
     if (!practice) return notFound();
+    if (entry) return apiSuccess({ entry, practice });
     if (practice.feedbackRevision !== revision) return changed();
-    return entry
-      ? apiSuccess({ entry, practice })
-      : apiFailure("PRACTICE_REVIEW_REQUIRED", "请先生成复盘。", 409);
+    return apiFailure("PRACTICE_REVIEW_REQUIRED", "请先生成复盘。", 409);
   });
 }
