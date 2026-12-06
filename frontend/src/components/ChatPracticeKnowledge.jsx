@@ -60,7 +60,7 @@ export default function ChatPracticeKnowledge({ practice, onUpdate }) {
   }
 
   const visibleSelection = pendingSelection ?? selectedCardIds
-  const result = snapshot?.id === exploreId ? snapshot.data : null
+  const result = snapshot && snapshot.id === exploreId ? snapshot.data : null
   const cards = result?.status === 'returned'
     ? (result.cards?.fox ?? []).filter(card => !card.demo && card.sourceUrl)
     : []
