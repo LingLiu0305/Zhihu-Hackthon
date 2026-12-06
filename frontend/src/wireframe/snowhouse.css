@@ -123,3 +123,17 @@
 .wireframe .wf-practice-list-item { background:white; border-bottom:1px solid var(--hf-line); border-radius:0; padding:16px 0; }
 .wf-animation-controls { background:var(--hf-surface); color:var(--hf-ink); box-shadow:var(--hf-shadow); }
 .wf-animation-controls small { color:var(--hf-muted); }
+.wf-notice-paper{position:relative;isolation:isolate;aspect-ratio:682/577;min-height:0;display:grid;align-items:center;padding:24% 14% 20%;gap:12px}
+.wf-notice-paper>img{position:absolute;inset:0;z-index:-1;width:100%;height:100%;object-fit:contain;pointer-events:none}
+.wf-notice-paper h2{font-size:22px;line-height:30px;margin-bottom:8px}.wf-notice-paper p{font-size:14px;line-height:22px}
+.wf-map-marker{position:absolute;left:64%;top:82%;width:13%;height:auto;pointer-events:none}
+.wireframe .wf-journal-cover-button{display:grid;align-content:start;text-align:left;border:0;background:transparent;padding:0;color:var(--hf-ink);border-radius:14px}
+.wf-cover{aspect-ratio:853/1222;object-fit:contain}
+.wf-journal-paper{border:1px solid #d7d8cc;border-radius:18px;overflow:hidden;background:#fffaf0}
+.wf-journal-paper>img{display:block;width:100%;height:110px;object-fit:cover;object-position:top;pointer-events:none}
+.wf-journal-paper>.wf-card{background:transparent;padding:16px 20px 24px}
+.wireframe .wf-text-link{background:transparent;color:var(--hf-muted);min-height:44px;padding:8px 0;text-decoration:underline;font-size:14px}
+.wf-scene-fox:not(button){pointer-events:none;cursor:default}
+.wireframe .wf-bag-choice{border:0;text-align:left;color:var(--hf-ink);width:100%}.wf-bag-choice:disabled{opacity:.55}
+.wf-notice-paper>div{min-width:0;overflow-wrap:anywhere}
+.wf-body>.wf-content-flow>*{flex-shrink:0;min-width:0;max-width:100%}.wf-journal-paper{flex:0 0 auto}
