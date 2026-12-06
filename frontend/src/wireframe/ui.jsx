@@ -1,11 +1,11 @@
 import { useEffect, useRef } from 'react'
 
-export function Button({ children, primary, ...props }) {
-  return <button className={primary ? 'wf-primary' : 'wf-link'} {...props}>{children}</button>
+export function Button({ children, primary, className = '', ...props }) {
+  return <button className={`${primary ? 'wf-primary' : 'wf-link'} ${className}`} {...props}>{children}</button>
 }
 
-export function Card({ children, ...props }) {
-  return <section className="wf-card" {...props}>{children}</section>
+export function Card({ children, className = '', ...props }) {
+  return <section className={`wf-card ${className}`} {...props}>{children}</section>
 }
 
 export function Tabs({ choices, value, onChange, label }) {
@@ -22,11 +22,25 @@ export function Sheet({ title, close, children }) {
   const ref = useRef(null)
   useEffect(() => {
     const dialog = ref.current
+    const previous = document.activeElement
     dialog.showModal()
-    return () => dialog.close()
+    dialog.querySelector('button')?.focus({ preventScroll: true })
+    return () => { dialog.close(); if (previous?.isConnected) previous.focus({ preventScroll: true }) }
   }, [])
-  return <dialog className="wf-sheet" aria-label={title} ref={ref} onCancel={event => { event.preventDefault(); close() }}>
-    <div className="wf-row"><h2>{title}</h2><Button aria-label="关闭" onClick={close}>×</Button></div>
+  return <dialog className="wf-sheet" aria-label={title} ref={ref}
+    onKeyDown={event => {
+      if (event.key === 'Tab') {
+        const controls = [...ref.current.querySelectorAll('button:not(:disabled),a[href],input:not(:disabled),textarea:not(:disabled),select:not(:disabled),[tabindex="0"]')]
+          .filter(control => control.getClientRects().length && !control.closest('[inert]'))
+        const first = controls[0], last = controls.at(-1)
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
+      }
+      if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+        event.preventDefault(); event.stopPropagation(); close()
+      }
+    }} onCancel={event => { event.preventDefault(); event.stopPropagation(); close() }}>
+    <div className="wf-sheet-heading"><button className="wf-icon-button" aria-label="关闭" onClick={close}><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="m3 3 14 14M17 3 3 17" fill="none" stroke="currentColor" strokeWidth="1.5"/></svg></button><h2>{title}</h2></div>
     {children}
   </dialog>
 }
