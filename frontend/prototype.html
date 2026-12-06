@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <title>看山雪屋 · 低保真全流程预览</title>
+  <style>
+    *{box-sizing:border-box}body{margin:0;background:#202020;color:#282828;font-family:"PingFang SC","Microsoft YaHei",sans-serif}button,input,textarea{font:inherit}button{cursor:pointer}a{color:inherit}
+    .shell{width:390px;height:844px;margin:auto;background:#f7f7f7;display:flex;flex-direction:column;position:relative;overflow:hidden}
+    .top{height:84px;flex:none;display:grid;grid-template-columns:48px 1fr 48px;align-items:end;padding:20px 16px 8px;gap:8px}.top h1{font-size:19px;font-weight:500;text-align:center;margin:0 0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.icon{width:44px;height:44px;border:1px solid #858585;border-radius:50%;background:#ededed;font-size:22px}
+    .main{padding:12px 20px 28px;overflow:auto;flex:1;display:flex;flex-direction:column;gap:12px}.main>p{margin:0;line-height:1.6}.card{background:#fff;border:1px solid #d2d2d2;border-radius:14px;padding:15px;line-height:1.55}.card h2{font-size:17px;margin:0 0 8px;font-weight:500}.card h3{font-size:15px;margin:0 0 8px;font-weight:500}.card p{margin:6px 0}.muted{color:#676767;font-size:13px}.tag{display:inline-block;background:#ededed;border-radius:99px;padding:2px 9px;color:#555;font-size:12px}.stack{display:grid;gap:10px}.row{display:flex;gap:8px;align-items:center}.row>*{flex:1}.actions{display:grid;gap:9px;margin-top:auto;padding-top:10px}.btn{border:0;border-radius:14px;min-height:48px;padding:10px 15px;background:#5c5c5c;color:#fff;text-align:center}.btn.light{background:#ededed;color:#3d3d3d}.btn.outline{background:transparent;color:#444;border:1px solid #aaa}.btn:disabled{opacity:.45;cursor:default}.field{width:100%;border:1px solid #b9b9b9;border-radius:12px;background:white;color:#282828;padding:12px;min-height:46px}.field.area{min-height:110px;resize:vertical}.label{font-size:13px;color:#676767;margin:2px 0 -6px}.bubble{max-width:88%;padding:12px 16px;border-radius:18px;background:#fff;line-height:1.6}.bubble.mine{align-self:flex-end;background:#e3e3e3}.window{height:280px;border:1px solid #aaa;border-radius:18px;background:#ededed;display:grid;place-items:center;color:#777}.home-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.home-grid button{border:1px solid #aaa;background:#ededed;border-radius:14px;min-height:100px}.cover-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.cover{border:0;background:#dedede;border-radius:9px;height:190px;padding:16px;font-size:20px}.choice{border:1px solid #aaa;background:white;border-radius:12px;padding:12px;text-align:left}.choice.selected{border:2px solid #555;background:#ededed}.foot{flex:none;padding:10px 20px max(12px,env(safe-area-inset-bottom));font-size:11px;color:#777;text-align:center;background:#f7f7f7}.list{display:grid;gap:10px}.list button{text-align:left}.toast{position:absolute;bottom:72px;left:20px;right:20px;padding:12px;border-radius:12px;background:#333;color:white;text-align:center;font-size:13px;box-shadow:0 8px 18px #0003}
+    .shell.is-home .top,.shell.is-home .foot{display:none}.shell.is-home .main{padding:0;overflow:hidden}
+    .wire-home{position:relative;width:100%;height:100%;background:#f7f7f7}.wire-home .status{position:absolute;top:.5%;left:5%;right:5%;display:flex;justify-content:space-between;font-size:11px}.wire-home h1{position:absolute;top:4.5%;left:0;width:100%;font-size:19px;font-weight:500;text-align:center;margin:0}
+    .wire-room{position:absolute;left:5.13%;top:13.15%;width:89.74%;height:65.4%;border:1px solid #aaa;border-radius:110px 110px 28px 28px;background:#ededed}
+    .wire-room>*{position:absolute;display:grid;place-items:center;text-align:center;color:#414141;border:1px solid #aaa}
+    .wire-room button{background:#fff;font-size:14px}.wire-window{left:3.14%;top:32.43%;width:40%;height:27.17%;border-radius:70px 70px 5px 5px;background:#e3e3e3;color:#777!important;font-size:12px}.wire-note{left:65.43%;top:32.43%;width:34.29%;height:23.91%;border-radius:8px;font-size:12px!important}.wire-bag{left:-.3%;top:74.82%;width:29.14%;height:19.57%;border-radius:12px}.wire-fox{left:34%;top:63.22%;width:31.43%;height:30.8%;border-radius:45px!important;font-size:20px!important;font-weight:500}.wire-journal{left:75.14%;top:76.99%;width:24.57%;height:15.58%;border-radius:12px}
+    .wire-composer{position:absolute;left:5.13%;bottom:3.08%;width:89.74%;height:6.64%;border:1px solid #bbb;border-radius:999px;background:#fff;display:flex;align-items:center;padding:5px;gap:3px}.wire-composer .wire-entry{flex:1;min-width:0;border:0;background:transparent;padding:0 10px;outline:none;font-size:16px;text-align:left;color:#676767;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.wire-composer button{flex:none;border:0;background:transparent;min-width:40px;height:44px}.wire-composer .wire-send{width:44px;border-radius:50%;background:#5c5c5c;color:#fff;font-size:14px}
+    .main.note-mode{padding:12px 24px 20px}.notice-card{margin-top:76px;min-height:500px;display:flex;flex-direction:column;gap:16px}.notice-photo{height:224px;background:#e0e0e0;border-radius:10px;display:grid;place-items:center;color:#676767;font-size:14px}.notice-card h2{font-size:20px;margin:0}.notice-card .notice-link{margin-top:auto;border:0;background:transparent;color:#4d4d4d;text-align:left;padding:8px 0;font-size:14px}.notice-data{display:grid;grid-template-columns:70px 1fr;gap:6px;font-size:13px}.notice-data span:nth-child(odd){color:#676767}
+    .shell.is-chat .foot{display:none}.shell.is-chat .top{position:relative}.shell.is-chat .top:before{content:'9:41';position:absolute;left:20px;top:4px;font-size:11px}.shell.is-chat .top:after{content:'信号　Wi-Fi　电量';position:absolute;right:16px;top:4px;font-size:11px}.shell.is-chat .main{padding:0 20px 26px;overflow:hidden;gap:0}.chat-thread{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:12px;padding-top:12px}.chat-thread .bubble{border:1px solid #ccc}.chat-thread .bubble.mine{border:0}.chat-composer{height:56px;flex:none;border:1px solid #bbb;border-radius:999px;background:#fff;display:flex;align-items:center;padding:5px;gap:4px}.chat-composer input{flex:1;min-width:0;border:0;outline:none;padding:0 10px;font-size:16px}.chat-composer button{border:0;background:transparent;min-width:40px;height:44px}.chat-composer .send{width:44px;border-radius:50%;background:#5c5c5c;color:#fff;font-size:14px}.voice-card{background:#fff;border-radius:14px;padding:14px;display:grid;gap:8px}.voice-card h2{font-size:18px;line-height:26px;font-weight:500;margin:0}.voice-card .row button{min-height:48px}
+    .wire-composer button img,.chat-composer button img{display:block;margin:auto}
+    .chat-menu-overlay{position:absolute;inset:0;z-index:5;background:rgba(0,0,0,.32)}.chat-menu-sheet{position:absolute;left:16px;right:16px;bottom:28px;background:#fff;border-radius:18px;padding:16px;display:grid;gap:10px}.chat-menu-heading{display:flex;align-items:center;gap:10px;font-size:18px;font-weight:500}.chat-menu-heading button{height:44px;width:44px;border:1px solid #888;border-radius:50%;background:#ededed;font-size:24px}.chat-menu-sheet>button{border:0;background:transparent;text-align:left;padding:5px 0;color:#555;font-size:14px;min-height:34px}
+    .shell.is-start .top,.shell.is-start .foot{display:none}.shell.is-start .main{padding:0;overflow:hidden}.entry-page{height:100%;display:flex;flex-direction:column;align-items:center;padding:118px 24px 36px;text-align:center}.entry-page h1{font-size:26px;font-weight:500;margin:0 0 12px}.entry-page p{color:#676767;line-height:1.6;margin:0}.entry-options{width:100%;display:grid;gap:14px;margin:auto 0}.entry-options button{min-height:76px;border-radius:16px;font-size:17px}.entry-page small{color:#777;line-height:1.5}
+    .shell.is-import .foot,.shell.is-plan .foot{display:none}.shell.is-import .top,.shell.is-plan .top{position:relative}.shell.is-import .top:before,.shell.is-plan .top:before{content:'9:41';position:absolute;left:20px;top:4px;font-size:11px}.shell.is-import .top:after,.shell.is-plan .top:after{content:'信号　Wi-Fi　电量';position:absolute;right:16px;top:4px;font-size:11px}.shell.is-import .main{padding:12px 20px 26px;overflow:hidden}.import-source{background:#ededed;border:0;border-radius:14px;padding:14px 12px}.import-source strong{font-size:14px}.import-source p{margin:8px 0;color:#666}.import-bubble{align-self:flex-end;max-width:90%;background:#e3e3e3;border-radius:18px;padding:12px 16px}.import-assistant{max-width:90%;background:#fff;border:1px solid #ccc;border-radius:18px;padding:12px 16px;line-height:1.6}.import-draft{border:0;background:#fff;border-radius:14px;text-align:left;padding:14px;display:grid;gap:8px;color:#282828}.import-draft strong{font-size:16px}.import-draft span{font-size:14px;color:#555}.import-draft small{color:#777}.shell.is-import .chat-composer{margin-top:auto}.shell.is-plan .main{padding:12px 20px 26px}.plan-fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}.plan-fields label{min-width:0}.plan-fields .field{margin-top:8px;text-align:center}.shell.is-plan .main>.actions{margin-top:auto}.plan-origin{margin:6px 0 10px!important}
+    .shell.is-bag .foot{display:none}.shell.is-bag .top{position:relative}.shell.is-bag .top:before{content:'9:41';position:absolute;left:20px;top:4px;font-size:11px}.shell.is-bag .top:after{content:'信号　Wi-Fi　电量';position:absolute;right:16px;top:4px;font-size:11px}.shell.is-bag .main{padding:14px 20px 26px;gap:10px}.bag-select{border:0;background:#fff;border-radius:14px;padding:16px;text-align:left;display:grid;gap:6px;color:#282828;min-height:116px}.bag-select strong{font-size:17px}.bag-select span{font-size:14px;color:#555}.bag-select small{font-size:12px;color:#777}.bag-tabs{display:flex;height:44px;align-items:center}.bag-tabs button{flex:1;border:0;background:transparent;color:#888;height:44px}.bag-tabs button.active{color:#282828;font-weight:500}.bag-item{border:0;background:#fff;border-radius:14px;padding:14px;text-align:left;display:grid;gap:7px;color:#282828;min-height:102px}.bag-item .item-head{display:flex;gap:8px;align-items:center;justify-content:space-between}.bag-item strong{font-size:15px}.bag-item small{font-size:12px;color:#777}.bag-item p{margin:0;color:#666;font-size:13px;line-height:20px}.bag-toggle{border:0;background:transparent;text-align:left;padding:8px 2px;font-size:13px;color:#555}.bag-source{font-size:13px;color:#666}.bag-detail-label{font-size:14px;font-weight:500;margin:6px 0 0}.shell.is-bag .main>.actions{margin-top:auto}.shell.is-bag .main>.actions .btn{width:100%}
+    .shell.is-bag-list .main{padding-top:32px}.bag-overlay{position:absolute;inset:0;z-index:6;background:rgba(0,0,0,.32)}.bag-sheet{position:absolute;left:12px;right:12px;bottom:20px;padding:16px;border-radius:18px;background:#fff;display:grid;gap:12px}.bag-sheet h2{font-size:18px;margin:0}.bag-sheet .row button{min-height:44px}
+    .shell.is-share .top{position:relative}.shell.is-share .top:before{content:'9:41';position:absolute;left:20px;top:4px;font-size:11px}.shell.is-share .top:after{content:'信号　Wi-Fi　电量';position:absolute;right:16px;top:4px;font-size:11px}.shell.is-share .foot{display:none}.shell.is-share .main{padding:12px 20px 26px;gap:14px}.share-illustration{height:180px;background:#ededed;border-radius:14px;display:flex;align-items:stretch;justify-content:space-around;padding:15px 12px 0}.share-illustration span{width:42%;border:1px solid #aaa;display:grid;place-items:center;background:#e6e6e6;border-radius:80px 80px 5px 5px;color:#777;font-size:13px}.share-illustration span+span{background:#fff;border-radius:80px 80px 45px 45px;color:#282828;font-size:22px}.share-label{font-size:13px;margin:0;color:#444}.share-input,.share-textarea{border:0;background:#fff;border-radius:14px;width:100%;color:#282828;padding:14px;font-size:16px}.share-input{min-height:48px}.share-textarea{min-height:150px;resize:vertical;line-height:1.6}.share-anonymous{display:flex;align-items:center;gap:9px;color:#555;font-size:15px}.share-anonymous input{width:20px;height:20px;margin:0;accent-color:#5c5c5c}.share-footer{margin-top:auto;display:grid;gap:8px}.share-footer .btn{width:100%}.share-footer .quiet{border:0;background:transparent;text-align:left;padding:0;color:#555;font-size:13px}.public-badges{display:flex;gap:8px}.public-block{display:grid;gap:10px}.public-block h2{font-size:16px;font-weight:500;margin:0}.public-block p{background:#fff;border-radius:14px;padding:15px;margin:0;line-height:1.6}.public-extra{border:0;background:transparent;text-align:left;color:#666;padding:0;font-size:14px}.public-menu{position:absolute;z-index:6;right:14px;top:78px;background:#fff;border:1px solid #ddd;border-radius:12px;box-shadow:0 8px 20px #0002;display:grid;min-width:155px}.public-menu button{border:0;background:transparent;text-align:left;padding:12px}
+  </style>
+</head>
+<body>
+<div class="shell"><header class="top"><button class="icon" id="back" aria-label="返回">‹</button><h1 id="title"></h1><button class="icon" id="home" aria-label="回雪屋">⌂</button></header><main class="main" id="main"></main><footer class="foot">Figma 1206 低保真主线 · 本地可点击原型，示例数据不提交后端</footer><div id="toast"></div></div>
+<script>
+const key='kanshan-wireflow-preview-v2';
+const initial={screen:'START',history:[],homeState:'home',question:'找到不打断思路的阅读节奏',draft:'',record:'',plan:'读完一个小节再休息；累了可以提前停。',duration:'12周',frequency:'每次阅读后',status:'未开始',notes:[],messages:[],review:{},summary:'你先试着读一小节再休息，后来缩小到两段。没有铃声时没那么急，第二节仍会累。',journalSaved:false,public:false,shareTitle:'按内容休息后，我的一次阅读尝试',shareBody:'我试过读完一小节再休息，后来把范围缩小到两段。不设铃声时没那么急，但第二节仍会累。'};
+let s={...initial,...JSON.parse(localStorage.getItem(key)||'{}')};
+s.screen='START';s.history=[];
+const titles={START:'选择进入方式',H01:'看山雪屋',S01:'看山的便签',C01:'和看山聊着','C01-V':'和看山聊着','C01-Q':'确认问题',E00:'知乎内容',E01:'和看山聊着',P01:'实践草案',B00:'双背包',B01:'我的背包','B01-D':'问题详情',B02:'看山的背包',B03:'知乎经验',B05:'我的实践',P02:'未开始的实践',P03:'我的实践',P04:'记下这次的真实情况',P06:'调整这次实践',R01:'轻量复盘','R01-C':'修正总结','R02-OK':'手帐初稿已准备好',J01:'我的手帐',J02:'手帐详情',J03:'雪窗 · 分享经验','J02-U':'手帐详情'};
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const button=(label,to,kind='')=>`<button class="btn ${kind}" data-go="${to}">${label}</button>`;
+const card=(title,body,extra='')=>`<article class="card"><h2>${title}</h2><p>${body}</p>${extra}</article>`;
+const actions=(...items)=>`<div class="actions">${items.join('')}</div>`;
+function save(){localStorage.setItem(key,JSON.stringify(s))}
+function go(id){if(!titles[id]||s.screen===id)return;s.history.push(s.screen);s.screen=id;s.bagOverlay=null;save();render()}
+function back(){s.screen=s.history.pop()||'H01';save();render()}
+function toast(message){document.querySelector('#toast').innerHTML=`<div class="toast">${esc(message)}</div>`;setTimeout(()=>document.querySelector('#toast').innerHTML='',2500)}
+function field(name,label,value,area=false){return `<label class="label" for="${name}">${label}</label>`+(area?`<textarea class="field area" id="${name}" data-field="${name}">${esc(value)}</textarea>`:`<input class="field" id="${name}" data-field="${name}" type="text" value="${esc(value)}">`)}
+function homeScreen(){
+  const away=s.homeState==='away';
+  return `<section class="wire-home" aria-label="H01 看山雪屋">
+    <div class="status"><span>9:41</span><span>信号　Wi-Fi　电量</span></div><h1>看山雪屋</h1>
+    <div class="wire-room">
+      <button class="wire-window" data-go="J03">雪窗</button>
+      <button class="wire-note" data-go="S01">看山的便签</button>
+      <button class="wire-bag" data-go="B00">双背包</button>
+      ${away?'<div class="wire-fox">看山外出中</div>':'<button class="wire-fox" data-go="C01">看山</button>'}
+      <button class="wire-journal" data-go="J01">我的手帐</button>
+    </div>
+    <div class="wire-composer"><button type="button" class="wire-entry" data-go="C01" aria-label="打开聊天，聊聊你现在想到的">说说你现在想到的…</button><button type="button" data-action="start-voice" aria-label="语音输入"><img src="./mic.svg" alt=""></button><button type="button" class="wire-send" data-go="C01">发送</button></div>
+  </section>`;
+}
+function noteScreen(){
+  const away=s.homeState==='away', returned=s.homeState==='returned';
+  const heading=away?'看山外出探索中':returned?'看山回来了':'看山在家';
+  const description=away?'我去找找，让阅读不被铃声打断的经验。':returned?'带回了两条关于阅读与休息的经验，想和你一起看看。':'我在家呢，上次带回的收获还在背包里。';
+  const fields=away?'<span>出发时间</span><span>今天 14:10</span><span>当前进程</span><span>正在收集相关经验</span><span>预计归来</span><span>出发后约 1–4 小时</span>':returned?'<span>实际归来</span><span>今天 15:20</span><span>本次收获</span><span>阅读与休息 · 2 条新经验</span>':'<span>上次归来</span><span>昨天 16:35</span><span>上次收获</span><span>阅读与休息 · 2 条经验</span>';
+  return `<article class="card notice-card"><div class="notice-photo">看山的生活照片</div><div><h2>${heading}</h2><p class="muted">${description}</p><div class="notice-data">${fields}</div></div><button class="notice-link" data-go="B02">${away?'查看看山的背包':'查看'+(returned?'本次':'上次')+'收获'}　›</button></article><div class="actions"><button class="btn light" data-action="${away?'demo-return':returned?'demo-home':'demo-away'}">预览便签${away?'归来':returned?'在家':'外出'}状态</button></div>`;
+}
+function chatScreen(voice=false){
+  const conversation=`<div class="bubble mine">今天读论文，又被铃声打断了。</div><div class="bubble">刚进入思路，就被打断了？</div><div class="bubble mine">对，才刚看懂一点。</div><div class="bubble">${s.replyVariant?'你想要怎样的阅读节奏？我们可以先从被打断的那一刻聊起。':'我们先聊聊你想怎样读。不急着制定计划。'}</div>${(s.messages||[]).map(m=>'<div class="bubble mine">'+esc(m)+'</div>').join('')}`;
+  const voiceCard=`<section class="voice-card"><h2 id="voice-status">正在听你说<br>请说话…</h2><div class="row"><button class="btn light" data-action="cancel-voice">取消</button><button class="btn" data-action="finish-voice">结束录音</button></div></section>`;
+  const composer=`<div class="chat-composer"><input id="draft" data-field="draft" aria-label="说说你现在想到的" placeholder="说说你现在想到的…" value="${esc(s.draft)}"><button type="button" data-action="start-voice" aria-label="语音输入"><img src="./mic.svg" alt=""></button><button type="button" class="send" data-action="send-message">发送</button></div>`;
+  const menu=!voice&&s.chatMenu?`<div class="chat-menu-overlay"><div class="chat-menu-sheet"><div class="chat-menu-heading"><button data-action="close-chat-menu" aria-label="关闭更多操作">×</button><span>这次交流</span></div><button data-action="regenerate-reply">重新生成上一条看山回复</button><button data-action="close-chat-menu">关闭菜单，继续聊天</button></div></div>`:'';
+  return `<div class="chat-thread">${conversation}${voice?voiceCard:''}</div>${voice?'':composer}${menu}`;
+}
+function importScreen(){
+  return `<article class="import-source"><strong>知乎来源 · 原内容已带入</strong><p>按内容段落安排休息，而不是固定铃声。</p><small>原文链接随会话保留</small></article>
+    <div class="import-bubble">我想试试这种阅读和休息的节奏。</div>
+    <div class="import-assistant">我先整理了一份草案。你可以查看修改，也可以继续聊聊。</div>
+    ${(s.messages||[]).map(m=>'<div class="import-bubble">'+esc(m)+'</div>').join('')}
+    <button class="import-draft" data-go="P01"><strong>阅读与休息　<span class="tag">未保存草案</span></strong><span>行动：读完一小节后自然休息，累了可以提前停。</span><small>12周 · 每次阅读后记录　›</small></button>
+    <div class="chat-composer"><input id="draft" data-field="draft" aria-label="说说你现在想到的" placeholder="说说你现在想到的…" value="${esc(s.draft)}"><button type="button" data-action="start-voice" aria-label="语音输入"><img src="./mic.svg" alt=""></button><button type="button" class="send" data-action="send-message">发送</button></div>`;
+}
+function bagSheet(){
+  if(!s.bagOverlay)return '';
+  return s.bagOverlay==='confirm'?`<div class="bag-overlay"><section class="bag-sheet"><h2>留下这个问题</h2>${field('pendingBagQuestion','问题名称',s.pendingBagQuestion||'休息时总觉得进度不够')}<div class="row"><button class="btn light" data-action="close-bag-overlay">取消</button><button class="btn" data-action="save-bag-question">确认</button></div></section></div>`:`<div class="bag-overlay"><section class="bag-sheet"><h2>管理这个问题</h2>${field('bagQuestion','名称',s.bagQuestion||'怎样休息，才不打断阅读？')}<button class="btn" data-action="save-bag-question">保存名称</button><button class="bag-toggle" data-action="archive-bag-question">归档，不删除关联记录</button><button class="bag-toggle" data-action="close-bag-overlay">取消</button></section></div>`;
+}
+function screen(){
+switch(s.screen){
+case 'START':return `<section class="entry-page"><h1>看山雪屋</h1><p>选择一种方式，预览进入看山的流程</p><div class="entry-options"><button class="btn" data-go="E01">从知乎内容进入</button><button class="btn light" data-go="H01">进入看山雪屋</button></div><small>知乎入口为本地演示；进入后可查看草案并继续聊天。</small></section>`;
+case 'H01':return homeScreen();
+case 'S01':return noteScreen();
+case 'C01':return chatScreen();
+case 'C01-V':return chatScreen(true);
+case 'C01-Q':return card('要把这次聊的事记成问题吗？','确认后放进“我的背包”。你仍可继续原会话。')+field('question','问题标题',s.question)+actions(`<button class="btn" data-action="confirm-question">确认整理</button>`,button('继续聊聊','C01','light'));
+case 'E00':return card('知乎内容 · 入口示意','阅读经验文章时，可以带着具体方法进入看山雪屋。')+actions(button('带这条内容去看山雪屋','E01'));
+case 'E01':return importScreen();
+case 'P01':return `<p class="plan-origin">来源：已带入的知乎内容</p><p class="muted">查看原文</p>${field('question','目标',s.question)}${field('plan','行动内容',s.plan,true)}<div class="plan-fields"><label class="label">实践周期<input class="field" data-field="duration" value="${esc(s.duration)}"></label><label class="label">记录频率<input class="field" data-field="frequency" value="${esc(s.frequency)}"></label></div>${actions(button('带着这份草案和看山调整','E01','outline'),`<button class="btn" data-action="confirm-plan">确认并保存为未开始</button>`,button('稍后再看，保留在原会话','E01','light'))}`;
+case 'B00':return `<button class="bag-select" data-go="B01"><strong>我的背包</strong><span>保存我的问题，继续每一次现实尝试。</span><small>问题与实践　›</small></button><button class="bag-select" data-go="B02"><strong>看山的背包</strong><span>看看山从知乎带回的真实经验。</span><small>新收获与历史经验　›</small></button>`;
+case 'B01':return `<div class="bag-tabs"><button class="active">我的问题</button><button data-go="B05">我的实践</button></div>${s.bagArchived?'':`<button class="bag-item" data-go="B01-D"><span class="item-head"><strong>${esc(s.bagQuestion||'怎样休息，才不打断阅读？')}</strong><span class="tag">已确认</span></span><p>刚进入思路，就被计时铃声打断。</p><small>今天　›</small></button>`}<button class="bag-item" data-action="open-confirm-question"><span class="item-head"><strong>${esc(s.pendingBagQuestion||'休息时总觉得进度不够')}</strong><span class="tag">${s.pendingConfirmed?'已确认':'待整理'}</span></span><p>想聊聊休息时的不踏实感。</p><small>12月3日　›</small></button><button class="bag-toggle" data-action="toggle-archive">已归档问题（${s.bagArchived?2:1}） · ${s.archiveOpen?'收起':'展开'}</button>${s.archiveOpen?`<button class="bag-item" data-go="B01-D">${s.bagArchived?esc(s.bagQuestion||'怎样休息，才不打断阅读？'):'已归档的问题'}　›</button>`:''}<button class="bag-toggle" data-action="toggle-chat-history">普通聊天记录（1） · ${s.chatHistoryOpen?'收起':'展开'}</button>${s.chatHistoryOpen?'<button class="bag-item" data-go="C01">回到原会话　›</button>':''}${bagSheet()}`;
+case 'B01-D':return `<article class="bag-item"><span class="item-head"><strong>${esc(s.bagQuestion||'怎样休息，才不打断阅读？')}</strong><span class="tag">已确认</span></span><p>刚进入思路，就被计时铃声打断。</p><small>今天　›</small></article><p class="bag-detail-label">原对话</p><button class="bag-item" data-go="C01"><strong>今天读论文，又被铃声打断了。</strong><p>刚进入思路，就被打断了？</p><small>今天　›</small></button><p class="bag-detail-label">关联实践</p><button class="bag-item" data-go="P03"><span class="item-head"><strong>阅读不被铃声打断</strong><span class="tag">进行中</span></span><p>先读两段，累了就停。</p><small>›</small></button>${actions(button('继续和看山聊','C01'))}${bagSheet()}`;
+case 'B02':return `<p class="bag-source">看山带回了 2 条新经验。</p><button class="bag-item" data-action="open-first-experience"><span class="item-head"><strong>跟着内容节奏休息</strong><span class="tag">新</span></span><p>让停顿跟着段落，而不是铃声。与你提到的阅读被打断有关。</p><small>知乎原文　›</small></button><button class="bag-item" data-action="open-second-experience"><span class="item-head"><strong>从两段开始</strong><span class="tag">新</span></span><p>读累时先缩小范围。</p><small>知乎原文　›</small></button>`;
+case 'B03':return `<span class="tag">知乎经验摘要</span><h2>${s.bagExperience==='second'?'从两段开始':'跟着内容节奏休息'}</h2><p>${s.bagExperience==='second'?'读累时先缩小范围，从两段开始尝试。':'在自然段或一小节结束后休息，而不是等待固定铃声。'}</p><p class="bag-detail-label">为什么与你相关</p><p>${s.bagExperience==='second'?'你想找到不打断思路、也不会太累的阅读节奏。':'你提到刚进入阅读思路就被打断。'}</p><p class="muted">正在聊：阅读不被铃声打断</p><button class="bag-toggle" data-go="P03">查看关联实践　›</button><button class="bag-toggle" data-action="source-unavailable">查看原回答及作者　›</button>${actions(button('带着这条和看山聊聊','C01'))}`;
+case 'B05':return `<div class="row">${button('我的问题','B01','light')}${button('我的实践','B05','light')}</div>${card(esc(s.question),'<span class="tag">'+esc(s.status)+'</span> · 12 周 · 每次阅读后记录',button('打开实践','P02','light'))}${actions(button('新建实践草案','P01','outline'))}`;
+case 'P02':return card(esc(s.question),'<span class="tag">'+esc(s.status)+'</span>')+card('当前行动',esc(s.plan))+actions(`<button class="btn" data-action="start-practice">开始这次实践</button>`,button('编辑方案','P01','light'),button('返回实践列表','B05','outline'));
+case 'P03':return card(esc(s.question),'<span class="tag">'+esc(s.status)+'</span>')+card('当前行动',esc(s.plan))+card('实践时间线',s.notes.length?s.notes.map((n,i)=>'<p>'+esc(i+1)+'. '+esc(n)+'</p>').join(''):'还没有记录真实情况。')+actions(button('记下这次情况','P04'),button('和看山调整方案','P06','light'),button('结束并复盘','R01','outline'));
+case 'P04':return card('记下一点真实情况','写一项观察、感受或困难就好。')+field('record','真实记录',s.record,true)+actions(`<button class="btn" data-action="save-record">保存这次记录</button>`,button('也可以和看山说说','C01','light'),button('返回，先保留草稿','P03','outline'));
+case 'P06':return card('原方案 · 第1版',esc(s.plan))+field('plan','拟采用 · 第2版',s.plan,true)+card('为什么调整','缩小单次范围；周期和记录频率保持不变。')+actions(`<button class="btn" data-action="adopt-plan">确认采用新方案</button>`,button('取消，保留原方案','P03','light'),button('查看参考经验','B03','outline'));
+case 'R01':return card('看山根据真实记录整理',esc(s.summary))+button('这里不准确，修正一下','R01-C','outline')+`<p class="label">这次实际尝试了吗？</p><div class="row"><button class="choice ${s.review.tried==='尝试过'?'selected':''}" data-choice="tried:尝试过">尝试过</button><button class="choice ${s.review.tried==='没有真正尝试'?'selected':''}" data-choice="tried:没有真正尝试">没有真正尝试</button></div><p class="label">这种方法适合你吗？</p><div class="row"><button class="choice ${s.review.fit==='有一点帮助'?'selected':''}" data-choice="fit:有一点帮助">有一点帮助</button><button class="choice ${s.review.fit==='暂时无法判断'?'selected':''}" data-choice="fit:暂时无法判断">暂时无法判断</button></div><p class="label">之后更想怎样？</p><div class="row"><button class="choice ${s.review.next==='以后可以再试'?'selected':''}" data-choice="next:以后可以再试">以后可以再试</button><button class="choice ${s.review.next==='先不继续'?'selected':''}" data-choice="next:先不继续">先不继续</button></div>${actions(`<button class="btn" data-action="submit-review" ${Object.keys(s.review).length<3?'disabled':''}>提交复盘</button>`,button('稍后继续，先回实践','P03','light'))}`;
+case 'R01-C':return field('summary','修正看山整理的内容',s.summary,true)+actions(button('保存修正','R01'),button('取消，返回复盘','R01','light'));
+case 'R02-OK':return card('手帐初稿已准备好','复盘完成后生成私人手帐，公开分享需要再次确认。')+actions(button('查看这份手帐','J02'),button('返回我的实践','B05','light'));
+case 'J01':return `<div class="cover-grid"><button class="cover" data-go="J02">阅读<br>与休息</button><button class="cover" data-go="J02">我的<br>实践</button></div><p class="muted">${s.journalSaved?'手帐已保存 · 仅自己可见':'示例手帐 · 仅自己可见'}</p>${actions(button('回雪屋','H01','light'))}`;
+case 'J02':return card('找到自己的阅读节奏','<span class="tag">仅自己可见</span>')+card('这次实践',esc(s.question))+card('真实记录',esc(s.notes.join('；')||'尚未记录'))+card('复盘',esc(s.summary))+actions(`<button class="btn" data-action="save-journal">保存私人手帐</button>`,button('经雪窗分享经验','J03','light'),button('返回手帐列表','J01','outline'));
+case 'J03':return card('雪窗 · 分享经验','请核对公开内容，确认后才会发布。')+field('shareTitle','经验帖标题',s.shareTitle)+field('shareBody','准备公开的正文',s.shareBody,true)+`<label class="row muted"><input type="checkbox" id="anonymous" ${s.anonymous?'checked':''}>匿名发布</label>`+actions(`<button class="btn" data-action="publish">确认发布（原型演示）</button>`,button('返回手帐，保留分享草稿','J02','light'));
+case 'J02-U':return card('找到自己的阅读节奏','<span class="tag">原型模拟 Public</span>')+card(esc(s.shareTitle),esc(s.shareBody))+actions(`<button class="btn light" data-action="unpublish">取消公开（原型演示）</button>`,button('更新公开草稿','J03','outline'),button('返回手帐列表','J01','outline'));
+default:return card('页面不存在','请返回雪屋。')+actions(button('回雪屋','H01'));
+}}
+function render(){
+  document.querySelector('.shell').classList.toggle('is-start',s.screen==='START');
+  document.querySelector('.shell').classList.toggle('is-home',s.screen==='H01');
+  document.querySelector('.shell').classList.toggle('is-chat',s.screen==='C01'||s.screen==='C01-V');
+  document.querySelector('.shell').classList.toggle('is-import',s.screen==='E01');
+  document.querySelector('.shell').classList.toggle('is-plan',s.screen==='P01');
+  document.querySelector('.shell').classList.toggle('is-bag',['B00','B01','B01-D','B02','B03'].includes(s.screen));
+  document.querySelector('.shell').classList.toggle('is-bag-list',s.screen==='B01');
+  document.querySelector('#main').classList.toggle('note-mode',s.screen==='S01');
+  document.querySelector('#title').textContent=titles[s.screen]||'看山雪屋';
+  document.querySelector('#main').innerHTML=screen();
+  document.querySelector('#back').textContent=['S01','C01','B00'].includes(s.screen)?'⌂':s.screen==='C01-V'?'×':'‹';
+  document.querySelector('#back').disabled=s.screen==='S01'?false:s.history.length===0&&s.screen!=='B00';
+  document.querySelector('#home').style.visibility=['S01','C01-V','E01','P01','B00','B01','B02','B03'].includes(s.screen)?'hidden':'visible';
+  document.querySelector('#home').textContent=['C01','B01-D'].includes(s.screen)?'⋯':'⌂';
+  document.querySelector('#home').setAttribute('aria-label',s.screen==='C01'?'更多操作':s.screen==='B01-D'?'管理这个问题':'回雪屋');
+  document.querySelector('#main').scrollTop=0;
+}
+let recognition=null,voiceTranscript='';
+function startVoice(){
+  if(s.screen==='H01')go('C01');
+  go('C01-V');
+  voiceTranscript='';
+  const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!Recognition){document.querySelector('#voice-status').textContent='当前浏览器不支持语音转写';return}
+  recognition=new Recognition();
+  recognition.lang='zh-CN';
+  recognition.continuous=true;
+  recognition.interimResults=true;
+  recognition.onresult=event=>{
+    voiceTranscript=Array.from(event.results).map(result=>result[0]?.transcript||'').join('');
+    const status=document.querySelector('#voice-status');
+    if(status)status.textContent=voiceTranscript||'正在听你说，请说话…';
+  };
+  recognition.onerror=event=>{
+    const status=document.querySelector('#voice-status');
+    if(status)status.textContent=event.error==='not-allowed'?'麦克风权限未开启，请允许后重试':'语音转写暂不可用，请返回聊天手动输入';
+  };
+  try{recognition.start()}catch{document.querySelector('#voice-status').textContent='无法启动语音转写，请返回聊天手动输入'}
+}
+function cancelVoice(){recognition?.abort();recognition=null;voiceTranscript='';back()}
+function finishVoice(){
+  recognition?.stop();recognition=null;
+  if(voiceTranscript.trim()){s.draft=[s.draft,voiceTranscript.trim()].filter(Boolean).join(' ');save()}
+  back();
+  if(!voiceTranscript.trim())toast('没有识别到文字，可在聊天页手动输入');
+  voiceTranscript='';
+}
+document.querySelector('#back').onclick=()=>{if(s.screen==='C01-V')return cancelVoice();if(['S01','C01','B00'].includes(s.screen)){s.chatMenu=false;return go('H01')}back()};
+document.querySelector('#home').onclick=()=>{if(s.screen==='C01'){s.chatMenu=true;save();render()}else if(s.screen==='B01-D'){s.bagOverlay='manage';save();render()}else go('H01')};
+document.addEventListener('input',e=>{if(e.target.dataset.field){s[e.target.dataset.field]=e.target.value;save()}});
+document.addEventListener('change',e=>{if(e.target.id==='anonymous'){s.anonymous=e.target.checked;save()}});
+document.addEventListener('click',e=>{const target=e.target.closest('[data-go],[data-action],[data-choice]');if(!target)return;if(target.dataset.go){go(target.dataset.go);return}if(target.dataset.choice){const [k,v]=target.dataset.choice.split(':');s.review[k]=v;save();render();return}switch(target.dataset.action){case 'open-first-experience':s.bagExperience='first';go('B03');break;case 'open-second-experience':s.bagExperience='second';go('B03');break;case 'toggle-archive':s.archiveOpen=!s.archiveOpen;save();render();break;case 'toggle-chat-history':s.chatHistoryOpen=!s.chatHistoryOpen;save();render();break;case 'open-confirm-question':s.bagOverlay='confirm';save();render();break;case 'close-bag-overlay':s.bagOverlay=null;save();render();break;case 'save-bag-question':if(s.bagOverlay==='confirm'){s.pendingBagQuestion=(s.pendingBagQuestion||'').trim()||'休息时总觉得进度不够';s.pendingConfirmed=true;s.bagOverlay=null;save();render();toast('问题已确认')}else{s.bagQuestion=(s.bagQuestion||'').trim()||'怎样休息，才不打断阅读？';s.bagOverlay=null;save();render();toast('名称已保存')}break;case 'archive-bag-question':s.bagOverlay=null;s.bagArchived=true;s.archiveOpen=true;save();render();toast('已归档，关联记录仍保留');break;case 'source-unavailable':toast('此低保真原型未提供知乎原文链接');break;case 'close-chat-menu':s.chatMenu=false;save();render();break;case 'regenerate-reply':s.replyVariant=!s.replyVariant;s.chatMenu=false;save();render();toast('原型演示：已切换示例回复');break;case 'start-voice':startVoice();break;case 'cancel-voice':cancelVoice();break;case 'finish-voice':finishVoice();break;case 'demo-away':s.homeState='away';save();render();break;case 'demo-return':s.homeState='returned';save();render();break;case 'demo-home':s.homeState='home';save();render();break;case 'send-message':if(!s.draft.trim())return toast('请先输入想说的话');s.messages.push(s.draft.trim());s.draft='';save();render();break;case 'confirm-question':go('B01');break;case 'confirm-plan':s.status='未开始';save();go('P02');break;case 'start-practice':s.status='进行中';save();go('P03');break;case 'save-record':if(!s.record.trim())return toast('请先写一点真实情况');s.notes.push(s.record.trim());s.record='';save();go('P03');toast('已保存到本地原型');break;case 'adopt-plan':save();go('P03');toast('已采用这版方案');break;case 'submit-review':s.status='已结束';s.journalSaved=true;save();go('R02-OK');break;case 'save-journal':s.journalSaved=true;save();toast('私人手帐已保存到本地原型');break;case 'publish':s.public=true;save();go('J02-U');toast('原型演示：已标记公开');break;case 'unpublish':s.public=false;save();go('J02');break}});
+render();
+</script>
+</body>
+</html>
+
+
+
+
+
+
+
+
