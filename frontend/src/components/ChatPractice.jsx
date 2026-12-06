@@ -36,7 +36,7 @@ export function ChatPracticeStart({ draft, onStarted }) {
       <h2>{draft.title}</h2>
       {draft.timing && <p>{draft.timing}</p>}
       <label htmlFor="practice-first-action">这次先做什么？</label>
-      <textarea id="practice-first-action" rows={3} maxLength={300} value={firstAction}
+      <textarea id="practice-first-action" rows={3} maxLength={draft.previousPracticeId ? 400 : 300} value={firstAction}
         onChange={event => setFirstAction(event.target.value)} disabled={busy} />
       {error && <p role="alert">{error}</p>}
       <button type="submit" className="btn" disabled={busy || !firstAction.trim()}>
@@ -74,7 +74,7 @@ export function ChatPracticeList({ onOpen }) {
   )
   return practices.map(practice => (
     <button type="button" key={practice.id} className="flow-card flow-card-button" onClick={() => onOpen(practice)}>
-      <small>{practice.feedbackAt ? '已记录反馈' : '进行中'}</small>
+      <small>第 {practice.round || 1} 轮 · {practice.feedbackAt ? '已记录反馈' : '进行中'}</small>
       <h2>{practice.title}</h2>
       <p>{practice.firstAction}</p>
       <span>查看实践 ›</span>
@@ -135,11 +135,19 @@ export function ChatPracticeDetail({ id, initialPractice, onJournalSaved }) {
   return (
     <>
       <article className="flow-card">
-        <small>{practice.feedbackAt ? '已记录反馈' : '进行中'}</small>
+        <small>第 {practice.round || 1} 轮 · {practice.feedbackAt ? '已记录反馈' : '进行中'}</small>
         <h2>{practice.title}</h2>
         {practice.timing && <p>{practice.timing}</p>}
         <p><strong>这次先做</strong><br />{practice.firstAction}</p>
       </article>
+      {practice.previous && (
+        <details className="flow-card chat-practice-original">
+          <summary>对照上一轮</summary>
+          <p><strong>上一轮行动</strong><br />{practice.previous.firstAction}</p>
+          <p><strong>上一轮反馈</strong><br />{practice.previous.tried}</p>
+          <p><strong>原先建议的调整</strong><br />{practice.previous.next}</p>
+        </details>
+      )}
       <form className="flow-card chat-practice-form" onSubmit={submit}>
         <label htmlFor="practice-feedback">记录这次实践</label>
         <textarea id="practice-feedback" rows={4} maxLength={2000} value={feedback}

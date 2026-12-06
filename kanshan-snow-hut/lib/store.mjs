@@ -129,6 +129,44 @@ ALTER TABLE conversation_practices ADD COLUMN selected_card_ids_json TEXT NOT NU
 PRAGMA user_version = 8;
 `
 
+const schemaV9 = `
+ALTER TABLE conversation_practices RENAME TO conversation_practices_v8;
+CREATE TABLE conversation_practices (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  conversation_id TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  timing TEXT NOT NULL,
+  first_action TEXT NOT NULL,
+  plan_json TEXT,
+  feedback TEXT NOT NULL DEFAULT '',
+  started_at INTEGER NOT NULL,
+  feedback_at INTEGER,
+  feedback_revision INTEGER NOT NULL DEFAULT 0,
+  review_json TEXT,
+  explore_id TEXT,
+  selected_card_ids_json TEXT NOT NULL DEFAULT '[]',
+  previous_practice_id TEXT,
+  previous_journal_json TEXT,
+  round_number INTEGER NOT NULL DEFAULT 1
+);
+INSERT INTO conversation_practices (
+  id, session_id, conversation_id, message_id, title, timing, first_action, plan_json, feedback,
+  started_at, feedback_at, feedback_revision, review_json, explore_id, selected_card_ids_json
+)
+SELECT id, session_id, conversation_id, message_id, title, timing, first_action, plan_json, feedback,
+  started_at, feedback_at, feedback_revision, review_json, explore_id, selected_card_ids_json
+FROM conversation_practices_v8;
+DROP TABLE conversation_practices_v8;
+CREATE INDEX conversation_practices_list_idx ON conversation_practices(session_id, started_at DESC);
+CREATE UNIQUE INDEX conversation_practices_root_idx
+  ON conversation_practices(session_id, conversation_id, message_id) WHERE previous_practice_id IS NULL;
+CREATE UNIQUE INDEX conversation_practices_next_idx
+  ON conversation_practices(session_id, previous_practice_id) WHERE previous_practice_id IS NOT NULL;
+PRAGMA user_version = 9;
+`
+
 function decodeConversationPractice(row) {
   if (!row) return null
   return {
@@ -146,6 +184,9 @@ function decodeConversationPractice(row) {
     review: row.review_json ? JSON.parse(row.review_json) : null,
     exploreId: row.explore_id,
     selectedCardIds: JSON.parse(row.selected_card_ids_json),
+    round: row.round_number,
+    previousPracticeId: row.previous_practice_id,
+    previous: row.previous_journal_json ? JSON.parse(row.previous_journal_json) : null,
   }
 }
 
@@ -211,6 +252,7 @@ export function createStore(databasePath = defaultDatabasePath()) {
     if (version < 6) db.exec(schemaV6)
     if (version < 7) db.exec(schemaV7)
     if (version < 8) db.exec(schemaV8)
+    if (version < 9) db.exec(schemaV9)
     db.exec('COMMIT')
   } catch (error) {
     try { db.exec('ROLLBACK') } catch {}
@@ -437,10 +479,29 @@ export function createStore(databasePath = defaultDatabasePath()) {
           ?, json_extract(assistant_message_json, '$.plan'), ?
         FROM conversation_turns WHERE session_id = ? AND conversation_id = ?
           AND json_extract(assistant_message_json, '$.messageId') = ?
-        ON CONFLICT(session_id, conversation_id, message_id) DO NOTHING`)
+        ON CONFLICT(session_id, conversation_id, message_id) WHERE previous_practice_id IS NULL DO NOTHING`)
         .run(`prac_${randomUUID()}`, messageId, title, timing, firstAction, Date.now(), sessionId, conversationId, messageId)
       return decodeConversationPractice(db.prepare(`SELECT * FROM conversation_practices
-        WHERE session_id = ? AND conversation_id = ? AND message_id = ?`).get(sessionId, conversationId, messageId))
+        WHERE session_id = ? AND conversation_id = ? AND message_id = ? AND previous_practice_id IS NULL`).get(sessionId, conversationId, messageId))
+    },
+    startNextConversationPractice(sessionId, previousPracticeId, firstAction) {
+      return writeTransaction(() => {
+        const previous = findConversationPractice.get(sessionId, previousPracticeId)
+        if (!previous) return null
+        const next = db.prepare('SELECT * FROM conversation_practices WHERE session_id = ? AND previous_practice_id = ?')
+          .get(sessionId, previousPracticeId)
+        if (next) return decodeConversationPractice(next)
+        const saved = db.prepare('SELECT entry_json FROM journal_entries WHERE session_id = ? AND entry_id = ?')
+          .get(sessionId, previousPracticeId)
+        if (!saved) throw attachCode(new Error('请先将上一轮的复盘保存到手帐。'), 'PRACTICE_JOURNAL_REQUIRED')
+        const started = db.prepare(`INSERT INTO conversation_practices
+          (id, session_id, conversation_id, message_id, title, timing, first_action, plan_json, started_at,
+           previous_practice_id, previous_journal_json, round_number)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`)
+          .get(`prac_${randomUUID()}`, sessionId, previous.conversation_id, previous.message_id, previous.title,
+            previous.timing, firstAction, previous.plan_json, Date.now(), previous.id, saved.entry_json, previous.round_number + 1)
+        return decodeConversationPractice(started)
+      })
     },
     getConversationPractice(sessionId, id) {
       return decodeConversationPractice(findConversationPractice.get(sessionId, id))
@@ -514,6 +575,7 @@ export function createStore(databasePath = defaultDatabasePath()) {
         const entry = {
           ...confirmedReview,
           practiceId: id,
+          round: practice.round,
           goal: practice.title,
           firstAction: practice.firstAction,
           tried: practice.feedback,

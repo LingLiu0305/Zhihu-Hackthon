@@ -7,7 +7,10 @@ function respond(request: Request, action: (sessionId: string) => Response) {
   const session = getAnonymousSession(request);
   try {
     return attachSessionHeaders(action(session.id), session);
-  } catch {
+  } catch (error) {
+    if (isRecord(error) && error.code === "PRACTICE_JOURNAL_REQUIRED") {
+      return attachSessionHeaders(apiFailure(error.code, "先把上一轮复盘保存到手帐。", 409), session);
+    }
     return attachSessionHeaders(apiFailure("SERVER_ERROR", "暂时无法处理这条实践，请重试。", 500), session);
   }
 }
@@ -36,6 +39,14 @@ export function GET(request: Request) {
 export async function POST(request: Request) {
   const body = await readJson(request);
   return respond(request, sessionId => {
+    if (isRecord(body) && body.previousPracticeId !== undefined) {
+      const previousPracticeId = field(body.previousPracticeId, 64);
+      const firstAction = field(body.firstAction, 400);
+      if (!previousPracticeId || !firstAction) {
+        return apiFailure("BAD_REQUEST", "请选择上一轮实践，并填写 1–400 字的行动。");
+      }
+      return practiceResponse(store.startNextConversationPractice(sessionId, previousPracticeId, firstAction));
+    }
     const conversationId = isRecord(body) ? field(body.conversationId, 64) : "";
     const messageId = isRecord(body) ? field(body.messageId, 64) : "";
     const firstAction = isRecord(body) ? field(body.firstAction, 300) : "";

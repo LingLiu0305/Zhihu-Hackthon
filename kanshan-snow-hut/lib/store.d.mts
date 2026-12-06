@@ -81,6 +81,7 @@ export type PracticeReview = { analysis: string; next: string; sources?: Practic
 
 export type PracticeJournalEntry = PracticeReview & {
   practiceId: string
+  round?: number
   goal: string
   firstAction: string
   tried: string
@@ -102,6 +103,9 @@ export type ConversationPractice = {
   review: PracticeReview | null
   exploreId: string | null
   selectedCardIds: string[]
+  round: number
+  previousPracticeId: string | null
+  previous: PracticeJournalEntry | null
 }
 
 export type Store = {
@@ -134,6 +138,7 @@ export type Store = {
   startConversationPractice(input: Pick<ConversationPractice, 'conversationId' | 'messageId' | 'title' | 'timing' | 'firstAction'> & {
     sessionId: string
   }): ConversationPractice | null
+  startNextConversationPractice(sessionId: string, previousPracticeId: string, firstAction: string): ConversationPractice | null
   getConversationPractice(sessionId: string, id: string): ConversationPractice | null
   listConversationPractices(sessionId: string): ConversationPractice[]
   startPracticeExploration(sessionId: string, id: string, topic: string): ConversationPractice | null

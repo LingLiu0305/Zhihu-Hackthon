@@ -283,6 +283,14 @@ export default function App() {
     })
     setView('practice-start')
   }
+  const prepareNextPractice = entry => {
+    setPracticeDraft({
+      returnView: 'journal-detail',
+      round: (entry.round || 1) + 1,
+      input: { previousPracticeId: entry.practiceId, title: entry.goal, firstAction: entry.next },
+    })
+    setView('practice-start')
+  }
   const openPractice = practice => {
     const url = new URL(window.location.href)
     url.searchParams.set('practice', practice.id)
@@ -321,15 +329,15 @@ export default function App() {
     {view === 'chat' && <ConversationPanel open onClose={backToHome} onStartPractice={preparePractice} {...conversation}/>}
     {view === 'backpack' && <section className="flow-page"><FlowHeader title="双背包" onBack={backToHome}/><div className="flow-content"><div className="tab-row"><button className={bagTab==='questions'?'active':''} onClick={()=>setBagTab('questions')}>我的问题</button><button className={bagTab==='practice'?'active':''} onClick={()=>setBagTab('practice')}>我的实践</button></div>{bagTab==='questions' ? <><p className="flow-hint">{api.USE_MOCK ? '当前为浏览器演示数据。问题历史 API 尚未接入。' : '本轮探索和手帐使用真实后端接口。'}</p><article className="flow-card"><small>本轮探索 · {state.fox === 'exploring' ? '进行中' : '最近记录'}</small><h2>{state.goal?.question || '从一个想解决的问题开始'}</h2><p>{state.goal?.intent || '确认目标后，看山会根据知乎内容整理可参考的经验。'}</p><button className="btn" onClick={()=>open(Panel.EXPLORE)}>开始探索</button></article>{state.cards.fox.map(card=><article className="flow-card" key={card.id}><small>本轮发现 {card.demo?'· 演示':'· 知乎经验'}</small><h3>{card.title}</h3><p>{card.summary}</p>{card.sourceUrl&&<a href={card.sourceUrl} target="_blank" rel="noreferrer">查看知乎原文</a>}</article>)}</> : <><ChatPracticeList onOpen={openPractice}/><article className="flow-card"><button className="btn btn--ghost" onClick={()=>open(Panel.BACKPACK)}>查看本轮探索建议</button></article>{state.journal.length>0&&<article className="flow-card"><small>已保存的手帐记录</small><p>{state.journal.length} 条记录</p><button className="btn btn--ghost" onClick={()=>setView('journal')}>打开手帐</button></article>}</>}</div></section>}
     {view === 'practice-start' && practiceDraft && <section className="flow-page">
-      <FlowHeader title="开始实践" onBack={() => { setView(practiceDraft.returnView); setPracticeDraft(null) }}/>
+      <FlowHeader title={practiceDraft.round ? `开始第 ${practiceDraft.round} 轮` : "开始实践"} onBack={() => { setView(practiceDraft.returnView); setPracticeDraft(null) }}/>
       <div className="flow-content"><ChatPracticeStart draft={practiceDraft.input} onStarted={openPractice}/></div>
     </section>}
     {view === 'practice-detail' && practiceId && <section className="flow-page">
       <FlowHeader title="实践详情" onBack={openPractices}/>
       <div className="flow-content"><ChatPracticeDetail key={practiceId} id={practiceId} initialPractice={selectedPractice} onJournalSaved={openSavedPracticeJournal}/></div>
     </section>}
-    {view === 'journal' && <section className="flow-page"><FlowHeader title="我的手帐" onBack={backToHome}/><div className="flow-content"><p className="flow-hint">仅自己可见</p>{practiceJournalError && <p className="flow-hint" role="status">实践手帐读取失败：{practiceJournalError}</p>}{journalEntries.length===0?<article className="flow-card"><h2>还没有保存的记录</h2><p>完成一次探索与反馈后，可以把下一步保存到手帐。</p><button className="btn" onClick={()=>{backToHome();open(Panel.EXPLORE)}}>开始一次探索</button></article>:journalEntries.map((entry,index)=><button className="flow-card flow-card-button" key={`${entry.time}-${index}`} onClick={()=>openJournal(entry)}><small>{entry.time ? new Date(entry.time).toLocaleDateString('zh-CN') : '已保存'}</small><h2>{entry.goal||'一次实践记录'}</h2><p>{entry.next}</p><span>查看记录　›</span></button>)}</div></section>}
-    {view === 'journal-detail' && selectedJournal && <section className="flow-page"><FlowHeader title="手帐详情" onBack={()=>setView('journal')}/><div className="flow-content"><article className="flow-card"><small>目标</small><h2>{selectedJournal.goal}</h2>{selectedJournal.firstAction && <p><b>这次先做</b><br/>{selectedJournal.firstAction}</p>}<p><b>我试过</b><br/>{selectedJournal.tried}</p><p><b>看山的分析</b><br/>{selectedJournal.analysis}</p><p><b>下一步</b><br/>{selectedJournal.next}</p><PracticeSources sources={selectedJournal.sources}/><small>{selectedJournal.time}</small></article><p className="flow-hint">仅自己可见</p></div></section>}
+    {view === 'journal' && <section className="flow-page"><FlowHeader title="我的手帐" onBack={backToHome}/><div className="flow-content"><p className="flow-hint">仅自己可见</p>{practiceJournalError && <p className="flow-hint" role="status">实践手帐读取失败：{practiceJournalError}</p>}{journalEntries.length===0?<article className="flow-card"><h2>还没有保存的记录</h2><p>完成一次探索与反馈后，可以把下一步保存到手帐。</p><button className="btn" onClick={()=>{backToHome();open(Panel.EXPLORE)}}>开始一次探索</button></article>:journalEntries.map((entry,index)=><button className="flow-card flow-card-button" key={`${entry.time}-${index}`} onClick={()=>openJournal(entry)}><small>{entry.practiceId && `第 ${entry.round || 1} 轮 · `}{entry.time ? new Date(entry.time).toLocaleDateString('zh-CN') : '已保存'}</small><h2>{entry.goal||'一次实践记录'}</h2><p>{entry.next}</p><span>查看记录　›</span></button>)}</div></section>}
+    {view === 'journal-detail' && selectedJournal && <section className="flow-page"><FlowHeader title="手帐详情" onBack={()=>setView('journal')}/><div className="flow-content"><article className="flow-card"><small>{selectedJournal.practiceId ? `第 ${selectedJournal.round || 1} 轮` : '目标'}</small><h2>{selectedJournal.goal}</h2>{selectedJournal.firstAction && <p><b>这次先做</b><br/>{selectedJournal.firstAction}</p>}<p><b>我试过</b><br/>{selectedJournal.tried}</p><p><b>看山的分析</b><br/>{selectedJournal.analysis}</p><p><b>下一步</b><br/>{selectedJournal.next}</p><PracticeSources sources={selectedJournal.sources}/><small>{selectedJournal.time}</small></article>{selectedJournal.practiceId && <button type="button" className="btn" onClick={() => prepareNextPractice(selectedJournal)}>按这个调整再试一次</button>}<p className="flow-hint">仅自己可见</p></div></section>}
     {view === 'home' && <ConversationPanel open={state.panel === Panel.CHAT} onClose={close} onStartPractice={preparePractice} {...conversation}/>}
     {state.panel === Panel.EXPLORE && <ChatPanel onClose={close} onConfirm={startGoal} loading={stage === 'goal-loading'} exploring={stage === 'exploring'} goalDraft={goalDraft} onExplore={explore} error={error}/>}
     {state.panel === Panel.WINDOW && <WindowPanel onClose={close}/>}

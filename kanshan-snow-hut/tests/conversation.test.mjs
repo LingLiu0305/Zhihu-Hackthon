@@ -549,3 +549,64 @@ test('practice exploration reuses the worker queue and persists only used knowle
   assert.equal(cleared.practice.review, null)
   assert.notEqual(cleared.practice.feedbackRevision, review.practice.feedbackRevision)
 })
+
+test('a confirmed journal starts one linked round, keeps the previous snapshot and supplies it to review', async t => {
+  const cookie = await sessionCookie()
+  const foreign = await sessionCookie()
+  const sessionId = cookie.split('=')[1]
+  const routes = await import('../app/api/conversation/practice/route.ts')
+  const reviews = await import('../app/api/conversation/practice/review/route.ts')
+  const journal = await import('../app/api/journal/route.ts')
+  const conversationId = 'conv_followup'
+  const messageId = 'followup-assistant'
+  routeStore.appendConversationTurn({ sessionId, previousMessageId: null, turn: {
+    conversationId, requestId: 'followup-seed', startsConversation: true,
+    userMessage: { messageId: 'followup-user', role: 'user', content: '想整理书桌。' },
+    assistantMessage: { messageId, role: 'assistant', content: '先收起三件不常用物品。' },
+  } })
+  const make = (path, method, body, identity = cookie) => new Request('http://localhost/api/' + path, {
+    method, headers: { cookie: identity, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body),
+  })
+  const path = 'conversation/practice'
+  const { practice: first } = await data(await routes.POST(make(path, 'POST', {
+    conversationId, messageId, title: '整理书桌', firstAction: '收走三件不常用物品。',
+  })))
+  const body = { previousPracticeId: first.id, firstAction: '给三件常用物品各留一个固定位置。' }
+  assert.equal((await routes.POST(make(path, 'POST', body))).status, 409)
+  const previous = routeStore.saveConversationPracticeFeedback(sessionId, first.id, '桌面更空了，但找笔仍要翻抽屉。')
+  const previousReview = { analysis: '腾出了桌面，常用物品仍不易找到。', next: '给常用物品指定位置。' }
+  routeStore.saveConversationPracticeReview(sessionId, first.id, previous.feedbackRevision, previousReview)
+  routeStore.saveConversationPracticeJournal(sessionId, first.id, previous.feedbackRevision, previousReview)
+  assert.equal((await routes.POST(make(path, 'POST', body, foreign))).status, 404)
+
+  const { practice: next } = await data(await routes.POST(make(path, 'POST', body)))
+  assert.equal(next.round, 2)
+  assert.equal(next.previousPracticeId, first.id)
+  assert.equal(next.title, first.title)
+  assert.equal(next.messageId, first.messageId)
+  assert.equal(next.previous.tried, previous.feedback)
+  assert.equal(next.previous.next, previousReview.next)
+  assert.equal(next.feedback, '')
+  assert.equal((await data(await routes.POST(make(path, 'POST', body)))).practice.id, next.id)
+  assert.equal((await data(await routes.POST(make(path, 'POST', {
+    conversationId, messageId, firstAction: '旧卡片。',
+  })))).practice.id, first.id)
+
+  routeStore.saveConversationPracticeFeedback(sessionId, first.id, '第二天重新观察了旧记录。')
+  routeStore.saveConversationPracticeFeedback(sessionId, next.id, '现在一伸手就能拿到笔。')
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { messages } = JSON.parse(options.body)
+    const payload = JSON.parse(messages[1].content)
+    assert.equal(payload.previous.tried, previous.feedback)
+    assert.equal(payload.feedback, '现在一伸手就能拿到笔。')
+    return modelReply('{"analysis":"上一轮找笔需要翻抽屉，这一轮把笔放在了伸手可及的位置。","next":"再观察用完后是否会放回。","usedCardIds":[]}')
+  })
+  const { practice: reviewed } = await data(await reviews.POST(make(path + '/review', 'POST', { id: next.id })))
+  const saved = await data(await reviews.PUT(make(path + '/review', 'PUT', { id: next.id,
+    feedbackRevision: reviewed.feedbackRevision, ...reviewed.review,
+  })))
+  assert.equal(saved.entry.round, 2)
+  const { history } = await data(await journal.GET(make('journal', 'GET')))
+  assert.equal(history.length, 2)
+  assert.equal(history.find(entry => entry.practiceId === first.id).tried, previous.feedback)
+})

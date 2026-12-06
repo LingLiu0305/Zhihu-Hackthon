@@ -79,6 +79,12 @@
 - `GET /api/conversation/practice` 返回当前用户的 `{ practices }`，传 `?id=<practiceId>` 读取单条。在 H5 中可从「双背包 → 我的实践」返回详情。
 - `PATCH /api/conversation/practice` 接收 `{ id, feedback }`，更新这次实践的记录并返回 `{ practice }`。实践包含首次行动、启动时间、原计划快照（新消息）和可更新的反馈。SQLite v6 新增聊天实践表。
 
+### 根据手帐开始下一轮
+
+手帐中的「按这个调整再试一次」调用 `POST /api/conversation/practice`，提交 `{ previousPracticeId, firstAction }`。行动可在确认前编辑，最多 400 字。上一轮必须已保存私人手帐。同一上一轮重复提交返回已创建的下一轮。下一轮沿用原目标，独立保存自己的行动、反馈、知识卡与手帐。
+
+实践响应增加 `round`、`previousPracticeId` 和只读 `previous`（启动时的上一轮手帐快照）。下一次生成复盘时使用该快照对照前后行动和反馈。SQLite v9 保留原实践、反馈、复盘和选卡数据，已有实践计为第一轮。
+
 ### 为实践探索知乎经验
 
 - `POST /api/conversation/practice/explore` 接收 `{ id, topic }`，将用户确认的主题加入现有探索队列，并返回含 `exploreId` 的 `{ practice }`。进行中和已有知识卡的任务会复用，失败或空结果可以改主题重试。实践反馈不随这个搜索请求发送。
