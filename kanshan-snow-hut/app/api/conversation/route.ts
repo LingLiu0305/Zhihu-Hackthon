@@ -1,8 +1,11 @@
-import { randomUUID } from "node:crypto";
+import { decideTurn, initialHarness } from "@/lib/agent-harness";
+import { createHash, randomUUID } from "node:crypto";
+import { CardModelError } from "@/lib/card-model";
+import { conversationModelContent, extractAgentMemories, runAgent, summarizeAgentHistory } from "@/lib/agent";
 import { attachSessionHeaders, getAnonymousSession } from "@/lib/anonymous-session";
 import { apiFailure, apiSuccess, isRecord, readJson } from "@/lib/api-response";
 import { store } from "@/lib/store-instance.mjs";
-import type { ConversationTurn } from "@/lib/store.mjs";
+import type { ConversationMessage, ConversationTurn } from "@/lib/store.mjs";
 import { requestZhidaContent, ZhidaClientError } from "@/lib/zhida";
 import type { ZhidaMessage } from "@/lib/zhida";
 
@@ -19,7 +22,7 @@ function notFound() {
   return apiFailure("CONVERSATION_NOT_FOUND", "找不到这段对话，可以开始新对话。", 404);
 }
 
-function turnResponse(turn: ConversationTurn, conversationId: string | undefined, content: string) {
+function turnResponse(sessionId: string, turn: ConversationTurn, conversationId: string | undefined, content: string, debug?: object) {
   const expectedId = turn.startsConversation ? undefined : turn.conversationId;
   if (expectedId !== conversationId || turn.userMessage.content !== content) {
     return apiFailure("REQUEST_CONFLICT", "requestId 已用于另一条消息。", 409);
@@ -29,6 +32,8 @@ function turnResponse(turn: ConversationTurn, conversationId: string | undefined
     requestId: turn.requestId,
     userMessage: turn.userMessage,
     assistantMessage: turn.assistantMessage,
+    ...(process.env.KANSHAN_AGENT_ENABLED === "true" ? { harness: store.getHarness(sessionId, turn.conversationId) ?? initialHarness } : {}),
+    ...(debug ? { debug } : {}),
   });
 }
 
@@ -42,7 +47,8 @@ export function GET(request: Request) {
     ? store.listConversationTurns(session.id, conversationId)
     : [];
   const response = turns.length
-    ? apiSuccess({ conversationId, messages: turns.flatMap(turn => [turn.userMessage, turn.assistantMessage]) })
+    ? apiSuccess({ conversationId, messages: turns.flatMap(turn => [turn.userMessage, turn.assistantMessage]),
+      ...(process.env.KANSHAN_AGENT_ENABLED === "true" ? { harness: store.getHarness(session.id, conversationId) ?? initialHarness } : {}) })
     : notFound();
   return attachSessionHeaders(response, session);
 }
@@ -67,19 +73,48 @@ async function sendMessage(request: Request, sessionId: string) {
 
   try {
     const existing = store.getConversationTurn(sessionId, requestId);
-    if (existing) return turnResponse(existing, conversationId, content);
+    if (existing) return turnResponse(sessionId, existing, conversationId, content);
 
     const history = conversationId
       ? store.listConversationTurns(sessionId, conversationId, contextTurnLimit)
       : [];
     if (conversationId && !history.length) return notFound();
 
-    const userMessage = { messageId: randomUUID(), role: "user" as const, content, createdAt: new Date().toISOString() };
+    const agentEnabled = process.env.KANSHAN_AGENT_ENABLED === "true";
+    let userMessage: ConversationMessage<"user"> = { messageId: randomUUID(), role: "user", content, createdAt: new Date().toISOString() };
+    if (agentEnabled) {
+      const staged = store.stageAgentMessage(sessionId, requestId, conversationId, userMessage);
+      if ("completed" in staged) return turnResponse(sessionId, staged.completed, conversationId, content);
+      userMessage = staged.pending;
+    }
     const context = history.flatMap(turn => [turn.userMessage, turn.assistantMessage])
-      .map(({ role, content }) => ({ role, content: content.slice(0, maxInputLength) }));
-    const answer = await requestZhidaContent([conversationPrompt, ...context, { role: "user", content }]);
+      .map(message => ({ role: message.role, content: conversationModelContent(message).slice(0, maxInputLength) }));
+    const summary = agentEnabled && conversationId ? store.getAgentSummary(sessionId, conversationId) : null;
+    const memoryEpoch = agentEnabled ? store.getAgentMemoryEpoch(sessionId) : 0;
+    const signal = AbortSignal.timeout(27_000);
+    const memories = agentEnabled ? store.listAgentMemories(sessionId, 12) : [];
+    const harness = (conversationId && store.getHarness(sessionId, conversationId)) || initialHarness;
+    const currentPlan = conversationId && harness.version
+      ? store.getPlanVersion(sessionId, conversationId, harness.version.versionId)?.plan : undefined;
+    const agent = agentEnabled
+      ? await runAgent({
+        context: context.slice(-10), content,
+        memories, harness, currentPlan,
+        summary: summary?.data ?? null,
+      }, signal)
+      : null;
+    const assistantMessageId = randomUUID();
+    const decision = agent && decideTurn({
+      state: harness, content, userMessageId: userMessage.messageId, versionId: assistantMessageId,
+      action: agent.action, suggestedFacts: agent.suggestedFacts, plan: agent.plan, currentPlan,
+    });
+    const answer = decision?.blocked
+      ? "计划未更新。你可以继续聊天或明确说明想要的调整。"
+      : agent?.answer ?? await requestZhidaContent([conversationPrompt, ...context, { role: "user", content }]);
     const saved = store.appendConversationTurn({
       sessionId,
+      agent: agentEnabled,
+      harness: decision?.state,
       previousMessageId: history.at(-1)?.assistantMessage.messageId ?? null,
       turn: {
         conversationId: conversationId ?? `conv_${randomUUID()}`,
@@ -87,16 +122,89 @@ async function sendMessage(request: Request, sessionId: string) {
         startsConversation: conversationId === undefined,
         userMessage,
         assistantMessage: {
-          messageId: randomUUID(),
+          messageId: assistantMessageId,
           role: "assistant",
           content: answer.trim(),
+          ...(agent ? { sources: decision?.blocked ? [] : agent.sources, harnessAction: decision?.actual } : {}),
+          ...(decision?.plan && decision.state.version ? { plan: decision.plan, planVersion: decision.state.version } : {}),
           createdAt: new Date().toISOString(),
         },
       },
     });
-    return turnResponse(saved, conversationId, content);
+    let debug;
+    if (agent && saved.assistantMessage.messageId === assistantMessageId) {
+      let memoryUpdates: ReturnType<typeof store.saveAgentMemories> = [];
+      let memoryUpdateFailed = false;
+      let summaryStatus = "not_due";
+      let modelMs = agent.modelMs;
+      const enrichmentSignal = AbortSignal.any([signal, AbortSignal.timeout(8_000)]);
+      await Promise.all([
+        (async () => {
+          try {
+            const start = performance.now();
+            const changes = await extractAgentMemories(content, memories, agent.memoryContext, enrichmentSignal)
+              .finally(() => { modelMs += Math.round(performance.now() - start); });
+            memoryUpdates = store.saveAgentMemories(sessionId, requestId, userMessage.messageId, memoryEpoch, changes);
+          } catch {
+            memoryUpdateFailed = true;
+            console.warn("Agent memory update failed");
+          }
+        })(),
+        (async () => {
+          try {
+            const lastPosition = summary?.throughPosition ?? 0;
+            const work = store.getAgentSummaryWork(sessionId, saved.conversationId, lastPosition);
+            if (work.length < (summary ? 2 : 4)) return;
+            const start = performance.now();
+            const nextSummary = await summarizeAgentHistory(summary?.data ?? null, work, enrichmentSignal)
+              .finally(() => { modelMs += Math.round(performance.now() - start); });
+            const updated = store.saveAgentSummary(sessionId, saved.conversationId, work[work.length - 1].position, lastPosition, nextSummary);
+            summaryStatus = updated ? "updated" : "superseded";
+          } catch {
+            summaryStatus = "failed";
+            console.warn("Agent summary update failed");
+          }
+        })(),
+      ]);
+      if (process.env.NODE_ENV === "development" && request.headers.get("x-kanshan-agent-debug") === "1") {
+        debug = {
+          userLabel: createHash("sha256").update(sessionId).digest("hex").slice(0, 12),
+          conversationId: saved.conversationId,
+          requestId,
+          phase: harness.phase,
+          nextPhase: decision?.state.phase,
+          proposedAction: agent.action,
+          executedAction: decision?.actual,
+          blockReason: decision?.blocked,
+          version: decision?.state.version,
+          retrieval: agent.retrieval,
+          retrievedSources: agent.retrievedSources.map(source => ({ sourceId: source.sourceId })),
+          memoriesRead: agent.selectedMemories.map(memory => ({
+            id: memories[memory.number - 1]?.id, type: memory.type,
+          })),
+          memoryUpdates: memoryUpdates.map(({ id, type }) => ({ id, type })),
+          memoryUpdateFailed,
+          summaryStatus,
+          modelMs,
+        };
+      }
+    }
+    return turnResponse(sessionId, saved, conversationId, content, debug);
   } catch (error) {
-    if (error instanceof ZhidaClientError) return apiFailure(error.code, error.message, error.status);
+    if (error instanceof CardModelError) {
+      const message = error.code === "AUTH_REQUIRED" ? "Agent 模型凭据缺失或未获授权。"
+        : error.status === 504 ? "Agent 模型响应超时，请重试。" : "Agent 模型暂时不可用，请检查后端配置或重试。";
+      return apiFailure(error.code, message, error.status);
+    }
+    if (error instanceof ZhidaClientError) {
+      if (process.env.NODE_ENV === "development" && error.status === 502) {
+        console.warn("Agent reply rejected", { conversationId, requestId, code: error.code });
+      }
+      return apiFailure(error.code, error.message, error.status);
+    }
+    if (isRecord(error) && error.code === "REQUEST_CONFLICT") {
+      return apiFailure("REQUEST_CONFLICT", "requestId 已用于另一条消息。", 409);
+    }
     if (isRecord(error) && error.code === "CONVERSATION_CHANGED") {
       return apiFailure("CONVERSATION_CHANGED", "对话已有新的回复，请刷新对话后重试。", 409);
     }

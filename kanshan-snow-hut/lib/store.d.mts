@@ -37,11 +37,38 @@ export type ExploreRecord = {
   updatedAt: number
 }
 
+export type ConversationPlan = {
+  title: string
+  timing: string
+  followUp: string
+  sections: { title: string; steps: { label: string; detail: string }[] }[]
+}
+
+export type PlanVersion = {
+  planId: string
+  versionId: string
+  number: number
+  parentVersionId: string | null
+  sourceMessageId: string
+}
+
+export type HarnessState = {
+  phase: 'DISCOVERY' | 'PROPOSAL' | 'PLAN_REVIEW' | 'PRACTICING'
+  revision: number
+  facts: Partial<Record<'goal' | 'constraint' | 'firstStep', { quote: string; messageId: string }>>
+  version: PlanVersion | null
+  confirmedVersionId: string | null
+}
+
 export type ConversationMessage<Role extends 'user' | 'assistant'> = {
   messageId: string
   role: Role
   content: string
   createdAt: string
+  plan?: ConversationPlan
+  planVersion?: PlanVersion
+  harnessAction?: string
+  sources?: { sourceId: string; title: string; url: string }[]
 }
 
 export type ConversationTurn = {
@@ -50,6 +77,57 @@ export type ConversationTurn = {
   startsConversation: boolean
   userMessage: ConversationMessage<'user'>
   assistantMessage: ConversationMessage<'assistant'>
+}
+
+export type AgentMemory = {
+  id: string
+  type: 'goal' | 'preference' | 'constraint' | 'experience' | 'feedback'
+  topic: string
+  content: string
+  sourceMessageId: string
+  createdAt: number
+  updatedAt: number
+}
+
+export type AgentMemoryChange = Pick<AgentMemory, 'type' | 'topic' | 'content'> & {
+  key: string
+  replacesId?: string
+}
+
+export type AgentSummary = Record<'goal' | 'discussed' | 'attempts' | 'feedback' | 'openQuestions' | 'nextSteps', string>
+
+export type PracticeSource = { id: string; title: string; url: string }
+export type PracticeReview = { analysis: string; next: string; sources?: PracticeSource[] }
+
+export type PracticeJournalEntry = PracticeReview & {
+  practiceId: string
+  round?: number
+  goal: string
+  firstAction: string
+  tried: string
+  time: string
+}
+
+export type ConversationPractice = {
+  id: string
+  conversationId: string
+  messageId: string
+  title: string
+  timing: string
+  firstAction: string
+  plan: ConversationPlan | null
+  feedback: string
+  status: 'ready' | 'active' | 'paused' | 'ended'
+  startedAt: number
+  feedbackAt: number | null
+  feedbackRevision: number
+  review: PracticeReview | null
+  exploreId: string | null
+  selectedCardIds: string[]
+  round: number
+  previousPracticeId: string | null
+  previous: PracticeJournalEntry | null
+  planVersion?: PlanVersion
 }
 
 export type Store = {
@@ -74,9 +152,34 @@ export type Store = {
   failExploration(input: { id: string; leaseToken: string; message: string; now?: number }): boolean
   addJournalEntry(input: { sessionId: string; entryId?: string; exploreId?: string | null; entry: Record<string, string>; now?: number }): string
   listJournal(sessionId: string): Record<string, string>[]
+  getAgentSummary(sessionId: string, conversationId: string): { throughPosition: number; data: AgentSummary } | null
+  getAgentSummaryWork(sessionId: string, conversationId: string, afterPosition: number): (ConversationTurn & { position: number })[]
+  saveAgentSummary(sessionId: string, conversationId: string, throughPosition: number, previousPosition: number, summary: AgentSummary): boolean
+  getAgentMemoryEpoch(sessionId: string): number
+  listAgentMemories(sessionId: string, limit?: number): AgentMemory[]
+  saveAgentMemories(sessionId: string, requestId: string, messageId: string, expectedEpoch: number, memories: AgentMemoryChange[]): Pick<AgentMemory, 'id' | 'type' | 'topic' | 'content'>[]
+  clearAgentMemories(sessionId: string): number
+  stageAgentMessage(sessionId: string, requestId: string, conversationId: string | undefined, message: ConversationMessage<'user'>): { completed: ConversationTurn } | { pending: ConversationMessage<'user'> }
+  getHarness(sessionId: string, conversationId: string): HarnessState | null
+  getPlanVersion(sessionId: string, conversationId: string, versionId: string): ConversationMessage<'assistant'> | null
+  confirmPlan(sessionId: string, conversationId: string, versionId: string): HarnessState | null
+  startConversationPractice(input: Pick<ConversationPractice, 'conversationId' | 'messageId' | 'title' | 'timing' | 'firstAction'> & {
+    sessionId: string; requireConfirmation?: boolean
+  }): ConversationPractice | null
+  startNextConversationPractice(sessionId: string, previousPracticeId: string, firstAction: string): ConversationPractice | null
+  getConversationPractice(sessionId: string, id: string): ConversationPractice | null
+  listConversationPractices(sessionId: string): ConversationPractice[]
+  startPracticeExploration(sessionId: string, id: string, topic: string): ConversationPractice | null
+  selectPracticeCards(sessionId: string, id: string, exploreId: string, ids: string[]): ConversationPractice | null
+  saveConversationPracticeFeedback(sessionId: string, id: string, feedback: string): ConversationPractice | null
+  saveConversationPracticeReview(sessionId: string, id: string, feedbackRevision: number, review: PracticeReview): ConversationPractice | null
+  saveConversationPracticeJournal(sessionId: string, id: string, feedbackRevision: number, review: PracticeReview): {
+    practice: ConversationPractice | null
+    entry: PracticeJournalEntry | null
+  }
   getConversationTurn(sessionId: string, requestId: string): ConversationTurn | null
   listConversationTurns(sessionId: string, conversationId: string, limit?: number): ConversationTurn[]
-  appendConversationTurn(input: { sessionId: string; previousMessageId: string | null; turn: ConversationTurn }): ConversationTurn
+  appendConversationTurn(input: { sessionId: string; previousMessageId: string | null; turn: ConversationTurn; agent?: boolean; harness?: HarnessState }): ConversationTurn
 }
 
 export function defaultDatabasePath(env?: Record<string, string | undefined>): string

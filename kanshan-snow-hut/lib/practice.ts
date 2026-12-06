@@ -1,4 +1,4 @@
-import { isRecord } from "./api-response";
+import { isRecord } from "@/lib/api-response";
 
 const statuses = ["ready", "active", "paused", "ended"] as const;
 type Status = typeof statuses[number];
@@ -26,7 +26,7 @@ export type PracticeInput = {
   review?: Review;
 };
 
-export type PracticeDocument = PracticeInput & { revision: number };
+export type PracticeDocument = PracticeInput & { revision: number; agentLinked?: boolean };
 
 function text(value: unknown, field: string, max: number, blank = false) {
   if (typeof value !== "string" || value.length > max || (!blank && !value.trim())) {

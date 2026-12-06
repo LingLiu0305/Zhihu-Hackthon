@@ -70,6 +70,7 @@ export default function useConversation(enabled, mode = USE_MOCK ? 'demo' : 'liv
     update(previous => ({
       ...previous,
       id: result.conversationId,
+      harness: result.harness,
       messages: mergeMessages(previous.messages, [result.userMessage, result.assistantMessage]),
       input: previous.revision === pending.draftRevision && previous.input === pending.draftSnapshot ? '' : previous.input,
       pending: null,
@@ -83,7 +84,7 @@ export default function useConversation(enabled, mode = USE_MOCK ? 'demo' : 'liv
       try {
         const latest = await getConversation(pending.conversationId, { signal: requestController.signal })
         if (gen !== generation.current) return
-        update(previous => ({ ...previous, id: latest.conversationId, messages: uniqueMessages(latest.messages), pending }))
+        update(previous => ({ ...previous, id: latest.conversationId, harness: latest.harness, messages: uniqueMessages(latest.messages), pending }))
         setStatus({ slot, status: 'send_error', error: '对话历史已更新；请核对后重试原消息。', errorCode: failure.code })
         return
       } catch (refreshError) {
@@ -141,7 +142,7 @@ export default function useConversation(enabled, mode = USE_MOCK ? 'demo' : 'liv
     getConversation(restored.id, { signal: requestController.signal }).then(async history => {
       if (gen !== generation.current) return
       const pending = restored.pending
-      update(previous => ({ ...previous, id: history.conversationId, messages: uniqueMessages(history.messages), pending }))
+      update(previous => ({ ...previous, id: history.conversationId, harness: history.harness, messages: uniqueMessages(history.messages), pending }))
       if (pending) {
         const originalRequest = { ...pending, conversationId: pending.conversationId }
         await sendPending(originalRequest, gen, requestController, true)
@@ -161,17 +162,18 @@ export default function useConversation(enabled, mode = USE_MOCK ? 'demo' : 'liv
   }, [enabled, demo, slot, attempt, sendPending, update])
 
   const writeDraft = useCallback(input => update(previous => ({ ...previous, input, revision: (previous.revision || 0) + 1 })), [update])
-  const send = useCallback(async (context = '', retry = false) => {
-    if (!ready || sending.current || (!thread.input.trim() && !thread.pending)) return
+  const send = useCallback(async (context = '', retry = false, explicitText) => {
+    if (!ready || sending.current || (!explicitText && !thread.input.trim() && !thread.pending)) return
     const existing = retry ? thread.pending : null
     if (retry && !existing) return
     const snapshot = thread.input
-    const content = existing?.content ?? (context ? context + '\n\n用户补充：' + snapshot.trim() : snapshot.trim())
+    const text = explicitText ?? snapshot.trim()
+    const content = existing?.content ?? (context ? context + '\n\n用户补充：' + text : text)
     const pending = existing || {
       requestId: newId(),
       content,
-      displayContent: snapshot.trim(),
-      draftSnapshot: snapshot,
+      displayContent: text,
+      draftSnapshot: explicitText ? null : snapshot,
       draftRevision: thread.revision || 0,
       conversationId: thread.id || undefined,
     }
@@ -194,11 +196,14 @@ export default function useConversation(enabled, mode = USE_MOCK ? 'demo' : 'liv
   const reload = useCallback(() => setAttempt(value => value + 1), [])
 
   return {
+    conversationId: thread.id,
     ...thread, ready, error: current.error, errorCode: current.errorCode,
     loading: current.status === 'loading' || current.status === 'confirming',
     sending: current.status === 'sending' || current.status === 'confirming',
     missing: current.errorCode === 'CONVERSATION_NOT_FOUND',
     status: current.status, storageError, send, write: writeDraft, startNew, reload,
+    setHarness: (conversationId, harness) => update(previous => previous.id === conversationId &&
+      (previous.harness?.revision ?? 0) <= harness.revision ? { ...previous, harness } : previous),
     setReadScrollTop: value => update(previous => ({ ...previous, readScrollTop: value })),
   }
 }

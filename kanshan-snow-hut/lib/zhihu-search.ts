@@ -40,6 +40,7 @@ function isZhihuUrl(value: string): boolean {
     const url = new URL(value);
     return (
       (url.protocol === "https:" || url.protocol === "http:") &&
+      !url.username && !url.password &&
       (url.hostname === "zhihu.com" || url.hostname.endsWith(".zhihu.com"))
     );
   } catch {
@@ -64,7 +65,7 @@ function mapItem(item: ZhihuItem): Omit<ZhihuSearchCandidate, "sourceId"> | null
 
 export async function searchZhihuCandidates(
   goal: SharedGoal,
-  options: { env?: NodeJS.ProcessEnv; fetchImpl?: typeof fetch } = {},
+  options: { env?: NodeJS.ProcessEnv; fetchImpl?: typeof fetch; signal?: AbortSignal } = {},
 ): Promise<ZhihuSearchCandidate[]> {
   const accessSecret = (options.env ?? process.env).ZHIHU_ACCESS_SECRET?.trim();
   if (!accessSecret) {
@@ -85,7 +86,9 @@ export async function searchZhihuCandidates(
         "Content-Type": "application/json",
       },
       cache: "no-store",
-      signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
+      signal: options.signal
+        ? AbortSignal.any([options.signal, AbortSignal.timeout(SEARCH_TIMEOUT_MS)])
+        : AbortSignal.timeout(SEARCH_TIMEOUT_MS),
     });
   } catch {
     throw new Error("暂时无法连接知乎搜索服务，请稍后重试。");

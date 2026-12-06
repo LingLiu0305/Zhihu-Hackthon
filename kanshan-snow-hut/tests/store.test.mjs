@@ -81,3 +81,34 @@ test('migrates an existing version 1 exploration database without losing rows', 
   assert.equal(store.getExploration('session-a', 'exp-legacy').cardMode, null)
   store.close()
 })
+
+test('upgrades the main v4 practice schema without losing a native practice or skipping Agent tables', () => {
+  const path = join(temp, 'main-v4.sqlite')
+  const seed = createStore(path)
+  const document = {
+    id: 'existing-main-practice', title: '旧主线实践', action: '先写一段', status: 'ready',
+    records: [], versions: [],
+  }
+  seed.savePractice('session-a', document, 0)
+  seed.close()
+
+  const old = new DatabaseSync(path)
+  old.exec(`
+    DROP TABLE conversation_practices;
+    DROP TABLE agent_pending_turns;
+    DROP TABLE agent_summaries;
+    DROP TABLE agent_memories;
+    DROP TABLE agent_memory_epochs;
+    PRAGMA user_version = 4;
+  `)
+  old.close()
+
+  const migrated = createStore(path)
+  try {
+    assert.deepEqual(migrated.listPractices('session-a'), [{ ...document, revision: 1 }])
+    assert.deepEqual(migrated.listAgentMemories('session-a'), [])
+    assert.deepEqual(migrated.listConversationPractices('session-a'), [])
+  } finally {
+    migrated.close()
+  }
+})

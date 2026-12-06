@@ -52,8 +52,8 @@ export async function postExplore({ goal, requestId }) {
   if (USE_MOCK) { await wait(150); return { exploreId: `demo-${Date.now()}` } }
   return request('/api/explore', { method: 'POST', body: JSON.stringify({ goal, requestId }) })
 }
-export async function pollStatus({ exploreId, onStep, signal }) {
-  if (USE_MOCK) {
+export async function pollStatus({ exploreId, onStep, signal, useMock = USE_MOCK }) {
+  if (useMock) {
     for (const step of [{ status: 'exploring', location: '经验森林', currentTask: '整理睡前习惯建议', cardsFound: 0 }, { status: 'returned', location: '雪屋', currentTask: '演示资料已整理', cardsFound: 0 }]) { await wait(500, signal); onStep?.(step) }
     return { cards: mockCards, cardsFound: 0 }
   }

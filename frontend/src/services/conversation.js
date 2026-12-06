@@ -1,3 +1,5 @@
+import { normalizeConversationPlan } from "./conversationPlan.js"
+
 class ConversationApiError extends Error {
   constructor(message, { code = null, status = 0 } = {}) {
     super(message)
@@ -62,6 +64,27 @@ async function request(path, options = {}) {
   }
 }
 
+function normalizeAssistantSources(message) {
+  if (message.role !== 'assistant' || !Array.isArray(message.sources) || !message.sources.length) return message
+  const sources = message.sources.filter(source => {
+    if (typeof source?.sourceId !== 'string' || typeof source.title !== 'string'
+      || !source.title.trim() || typeof source.url !== 'string') return false
+    try {
+      const url = new URL(source.url)
+      return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password
+        && (url.hostname === 'zhihu.com' || url.hostname.endsWith('.zhihu.com'))
+    } catch {
+      return false
+    }
+  })
+  // Early Agent replies also stored this exact citation footer inside content.
+  const footer = sources.map(({ title, url }) => `\n\n${title}：${url}`).join('')
+  const content = footer && message.content?.endsWith(footer)
+    ? message.content.slice(0, -footer.length)
+    : message.content
+  return { ...message, content, sources }
+}
+
 export async function getConversation(conversationId, { signal } = {}) {
   const query = conversationId ? `?id=${encodeURIComponent(conversationId)}` : ''
   const data = await request(`/api/conversation${query}`, { signal })
@@ -74,7 +97,7 @@ export async function getConversation(conversationId, { signal } = {}) {
   if (!(data.conversationId === null || typeof data.conversationId === 'string') || !validMessages) {
     throw new ConversationApiError('聊天服务的会话恢复数据格式不符合约定')
   }
-  return data
+  return { ...data, messages: data.messages.map(message => normalizeConversationPlan(normalizeAssistantSources(message))) }
 }
 
 export async function postConversation({ requestId, content, conversationId, signal }) {
@@ -88,7 +111,68 @@ export async function postConversation({ requestId, content, conversationId, sig
   if (typeof data.conversationId !== 'string' || data.userMessage?.role !== 'user' || data.assistantMessage?.role !== 'assistant') {
     throw new ConversationApiError('聊天服务的发送响应格式不符合约定')
   }
-  return data
+  return { ...data, assistantMessage: normalizeConversationPlan(normalizeAssistantSources(data.assistantMessage)) }
 }
 
 export { ConversationApiError }
+
+const practicePath = '/api/conversation/practice'
+
+export async function listChatPractices(signal) {
+  const data = await request(practicePath, { signal })
+  return data.practices
+}
+
+export async function getChatPractice(id, signal) {
+  const data = await request(`${practicePath}?id=${encodeURIComponent(id)}`, { signal })
+  return data.practice
+}
+
+export async function confirmChatPlan(conversationId, versionId, signal) {
+  const { harness } = await request(practicePath, {
+    method: 'POST', signal, body: JSON.stringify({ action: 'confirm_plan', conversationId, versionId }),
+  })
+  return harness
+}
+
+export async function startChatPractice(input, signal) {
+  const data = await request(practicePath, { signal, method: 'POST', body: JSON.stringify(input) })
+  return data.practice
+}
+
+export async function saveChatPracticeFeedback(id, feedback) {
+  const data = await request(practicePath, { method: 'PATCH', body: JSON.stringify({ id, feedback }) })
+  return data.practice
+}
+
+export async function generateChatPracticeReview(id, signal) {
+  const data = await request(`${practicePath}/review`, {
+    method: 'POST', signal, body: JSON.stringify({ id }),
+  })
+  return data.practice
+}
+
+export async function saveChatPracticeJournal({ id, feedbackRevision, analysis, next }, signal) {
+  return request(`${practicePath}/review`, {
+    method: 'PUT', signal, body: JSON.stringify({ id, feedbackRevision, analysis, next }),
+  })
+}
+
+export async function listChatPracticeJournal(signal) {
+  const { history } = await request('/api/journal', { signal })
+  return history.filter(entry => entry.practiceId)
+}
+
+export async function startChatPracticeExploration(id, topic, signal) {
+  const data = await request(`${practicePath}/explore`, {
+    method: 'POST', signal, body: JSON.stringify({ id, topic }),
+  })
+  return data.practice
+}
+
+export async function selectChatPracticeCards(id, exploreId, selectedCardIds, signal) {
+  const data = await request(`${practicePath}/explore`, {
+    method: 'PUT', signal, body: JSON.stringify({ id, exploreId, selectedCardIds }),
+  })
+  return data.practice
+}

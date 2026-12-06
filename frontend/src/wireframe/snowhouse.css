@@ -123,3 +123,6 @@
 .wireframe .wf-practice-list-item { background:white; border-bottom:1px solid var(--hf-line); border-radius:0; padding:16px 0; }
 .wf-animation-controls { background:var(--hf-surface); color:var(--hf-ink); box-shadow:var(--hf-shadow); }
 .wf-animation-controls small { color:var(--hf-muted); }
+
+.wf-bubble.wf-plan-bubble { width: 100%; max-width: 100%; }
+.wf-body-agent-start .btn, .wf-body-agent-practice .btn { min-height: 44px; }
