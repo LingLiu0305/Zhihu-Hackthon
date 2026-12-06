@@ -40,6 +40,9 @@ export default function App() {
   const [saving, setSaving] = useState(false)
   const [analysisRevision, setAnalysisRevision] = useState(0)
   const [analysisFeedback, setAnalysisFeedback] = useState('')
+  const [view, setView] = useState('home')
+  const [bagTab, setBagTab] = useState('questions')
+  const [selectedJournal, setSelectedJournal] = useState(null)
 
   const cancel = () => { task.current?.abort(); task.current = null; generation.current++ }
   const invalidateAnalysis = () => {
@@ -223,6 +226,16 @@ export default function App() {
 
   const open = panel => dispatch({ type: Action.OPEN_PANEL, panel })
   const close = () => dispatch({ type: Action.CLOSE_PANEL })
+  const openChatView = () => {
+    setView('chat')
+    if (conversation.state.conversationStatus.status === 'idle') conversation.openConversation()
+  }
+  const openFromScene = panel => {
+    if (panel === Panel.CHAT) openChatView()
+    else if (panel === Panel.BACKPACK) setView('backpack')
+    else if (panel === Panel.JOURNAL) setView('journal')
+    else open(panel)
+  }
   const sendHomeDraft = () => {
     const status = conversation.state.conversationStatus.status
     if (status === 'ready') {
@@ -235,11 +248,23 @@ export default function App() {
   }
   const toggleCard = (side, id) => { invalidateAnalysis(); dispatch({ type: Action.TOGGLE_CARD, side, id }) }
 
-  return <div className="stage"><Scene fox={state.fox} onOpen={open}/>{state.panel === Panel.NONE && <div className="home-composer"><ConversationInput inputId="home-conversation-draft" value={conversation.state.conversation.draft} onChange={conversation.setDraft} onSend={sendHomeDraft} sending={['sending', 'confirming'].includes(conversation.state.conversationStatus.status)}/></div>}<ConversationPanel open={state.panel === Panel.CHAT} onClose={close} {...conversation}/>
+  const backToHome = () => { setView('home'); setSelectedJournal(null) }
+  const openJournal = entry => { setSelectedJournal(entry); setView('journal-detail') }
+  const resetAndHome = () => { cancel(); invalidateAnalysis(); try { localStorage.removeItem(ACTIVE_EXPLORE_KEY) } catch {} dispatch({ type: Action.RESET }); setStage('idle'); setGoalDraft(null); setFeedback(''); backToHome() }
+
+  return <div className="stage">
+    {view === 'home' && <><Scene fox={state.fox} onOpen={openFromScene}/>{state.panel === Panel.NONE && <><a className="prototype-preview-link" href="/prototype.html">查看低保真全流程预览</a><div className="home-composer"><ConversationInput inputId="home-conversation-draft" value={conversation.state.conversation.draft} onChange={conversation.setDraft} onSend={sendHomeDraft} sending={['sending', 'confirming'].includes(conversation.state.conversationStatus.status)}/></div></>}</>}
+    {view === 'chat' && <ConversationPanel open onClose={backToHome} {...conversation}/>}
+    {view === 'backpack' && <section className="flow-page"><FlowHeader title="双背包" onBack={backToHome}/><div className="flow-content"><div className="tab-row"><button className={bagTab==='questions'?'active':''} onClick={()=>setBagTab('questions')}>我的问题</button><button className={bagTab==='practice'?'active':''} onClick={()=>setBagTab('practice')}>我的实践</button></div><p className="flow-hint">{api.USE_MOCK ? '当前为浏览器演示数据。问题与实践历史 API 尚未接入。' : '问题与实践历史 API 尚未接入；本轮探索和手帐仍使用真实后端接口。'}</p>{bagTab==='questions' ? <><article className="flow-card"><small>本轮探索 · {state.fox === 'exploring' ? '进行中' : '最近记录'}</small><h2>{state.goal?.question || '从一个想解决的问题开始'}</h2><p>{state.goal?.intent || '确认目标后，看山会根据知乎内容整理可参考的经验。'}</p><button className="btn" onClick={()=>open(Panel.EXPLORE)}>开始探索</button></article>{state.cards.fox.map(card=><article className="flow-card" key={card.id}><small>本轮发现 {card.demo?'· 演示':'· 知乎经验'}</small><h3>{card.title}</h3><p>{card.summary}</p>{card.sourceUrl&&<a href={card.sourceUrl} target="_blank" rel="noreferrer">查看知乎原文</a>}</article>)}</> : <><article className="flow-card"><h2>我的实践</h2><p>开始一个实践会从当前目标和建议创建；实践列表持久化接口尚未接入。</p><button className="btn" onClick={()=>open(Panel.BACKPACK)}>查看本轮建议</button></article>{state.journal.length>0&&<article className="flow-card"><small>已保存的手帐记录</small><p>{state.journal.length} 条记录</p><button className="btn btn--ghost" onClick={()=>setView('journal')}>打开手帐</button></article>}</>}</div></section>}
+    {view === 'journal' && <section className="flow-page"><FlowHeader title="我的手帐" onBack={backToHome}/><div className="flow-content"><p className="flow-hint">{api.USE_MOCK?'浏览器演示记录':'由当前匿名会话的服务端接口读取'}</p>{state.journal.length===0?<article className="flow-card"><h2>还没有保存的记录</h2><p>完成一次探索与反馈后，可以把下一步保存到手帐。</p><button className="btn" onClick={()=>{backToHome();open(Panel.EXPLORE)}}>开始一次探索</button></article>:state.journal.map((entry,index)=><button className="flow-card flow-card-button" key={`${entry.time}-${index}`} onClick={()=>openJournal(entry)}><small>{entry.time ? new Date(entry.time).toLocaleDateString('zh-CN') : '已保存'}</small><h2>{entry.goal||'一次实践记录'}</h2><p>{entry.next}</p><span>查看记录　›</span></button>)}</div></section>}
+    {view === 'journal-detail' && selectedJournal && <section className="flow-page"><FlowHeader title="手帐详情" onBack={()=>setView('journal')}/><div className="flow-content"><article className="flow-card"><small>目标</small><h2>{selectedJournal.goal}</h2><p><b>我试过</b><br/>{selectedJournal.tried}</p><p><b>看山的分析</b><br/>{selectedJournal.analysis}</p><p><b>下一步</b><br/>{selectedJournal.next}</p><small>{selectedJournal.time}</small></article><p className="flow-hint">发布、匿名和公开状态接口尚未接入；此记录保持私人。</p></div></section>}
+    {view === 'home' && <ConversationPanel open={state.panel === Panel.CHAT} onClose={close} {...conversation}/>}
     {state.panel === Panel.EXPLORE && <ChatPanel onClose={close} onConfirm={startGoal} loading={stage === 'goal-loading'} exploring={stage === 'exploring'} goalDraft={goalDraft} onExplore={explore} error={error}/>}
     {state.panel === Panel.WINDOW && <WindowPanel onClose={close}/>}
     {state.panel === Panel.NOTE && <NotePanel cardMode={state.cardMode} onClose={close} note={state.note} fox={state.fox} cards={state.cards} error={error} onRetry={retry} mock={api.USE_MOCK} feedback={feedback} onFeedback={updateFeedback} goal={state.goal} onGoBackpack={() => open(Panel.BACKPACK)}/>}
     {state.panel === Panel.BACKPACK && <BackpackPanel cardMode={state.cardMode} onClose={close} fox={state.fox} cards={state.cards} selected={state.selected} onOpenExplore={() => open(Panel.EXPLORE)} analysis={stage === 'analyzed' ? state.analysis : null} analysisRevision={analysisRevision} analysisFeedback={analysisFeedback} loading={stage === 'analyzing'} saving={saving} feedback={feedback} onFeedback={updateFeedback} onToggle={toggleCard} onSubmit={analyze} onSave={save} error={error} goal={state.goal}/>}
-    {state.panel === Panel.JOURNAL && <JournalPanel onClose={close} journal={state.journal} onReset={() => { cancel(); invalidateAnalysis(); try { localStorage.removeItem(ACTIVE_EXPLORE_KEY) } catch {} dispatch({ type: Action.RESET }); setStage('idle'); setGoalDraft(null); setFeedback('') }} mock={api.USE_MOCK}/>}
+    {state.panel === Panel.JOURNAL && <JournalPanel onClose={close} journal={state.journal} onReset={resetAndHome} mock={api.USE_MOCK}/>}
   </div>
 }
+
+function FlowHeader({title,onBack}) { return <header className="flow-header"><button className="conversation-nav-button" onClick={onBack} aria-label="返回">‹</button><h1>{title}</h1><span/></header> }
