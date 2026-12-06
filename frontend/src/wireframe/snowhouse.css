@@ -125,4 +125,50 @@
 .wf-animation-controls small { color:var(--hf-muted); }
 
 .wf-bubble.wf-plan-bubble { width: 100%; max-width: 100%; }
-.wf-body-agent-start .btn, .wf-body-agent-practice .btn { min-height: 44px; }
+/* Agent surfaces inside Snowhouse share its blue-and-white control styles. */
+.wireframe .flow-card {
+  margin: 0;
+  border: 1px solid var(--hf-line);
+  border-radius: var(--hf-radius-card);
+  background: var(--hf-surface);
+  color: var(--hf-ink);
+}
+.wireframe .flow-card p { color: var(--hf-ink); }
+.wireframe .practice-companion { background: var(--hf-soft); }
+.wireframe .practice-companion blockquote { border-color: var(--hf-accent); }
+.wireframe .chat-practice-form :is(textarea, input:not([type]), input[type=text]) {
+  border-color: var(--hf-line);
+  border-radius: var(--hf-radius-button);
+  color: var(--hf-ink);
+  background: var(--hf-surface);
+}
+.wireframe :is(.flow-card, .chat-plan) .btn {
+  min-height: 48px;
+  border-radius: var(--hf-radius-button);
+  white-space: normal;
+}
+.wireframe :is(.flow-card, .chat-plan) .btn:not(:disabled) {
+  background: var(--hf-brand);
+  color: var(--hf-surface);
+}
+.wireframe :is(.flow-card, .chat-plan) .btn--ghost:not(:disabled) {
+  background: var(--hf-secondary);
+  color: var(--hf-ink);
+}
+.wireframe .chat-plan {
+  border-color: var(--hf-line);
+  border-radius: var(--hf-radius-card);
+  background: var(--hf-surface);
+  color: var(--hf-ink);
+  overflow: hidden;
+}
+.wireframe .chat-plan-header { background: var(--hf-soft); }
+.wireframe .chat-plan-timing { background: var(--hf-surface); color: var(--hf-brand); }
+.wireframe .chat-plan-section + .chat-plan-section,
+.wireframe .chat-plan-followup,
+.wireframe .practice-knowledge-list article { border-color: var(--hf-line); }
+.wireframe .chat-plan-followup { color: var(--hf-muted); }
+.wireframe .chat-plan-section h3,
+.wireframe .chat-plan-section li::marker { color: var(--hf-brand); }
+.wireframe .chat-plan-actions { display: grid; gap: var(--hf-space-xs); }
+.wireframe .practice-knowledge-list input { accent-color: var(--hf-brand); }

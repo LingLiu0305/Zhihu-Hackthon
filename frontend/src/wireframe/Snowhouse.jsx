@@ -440,6 +440,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     case 'notice':
       contents = <><h2>{noteStatus.title}</h2><p className="wf-muted">{noteStatus.text}</p><div className="wf-map-wrap"><img className="wf-map" src={highfiAssets.map} alt="探索路线：雪屋出发、雪松林遇见同路人、问答树屋听不同看法、带经验回家"/></div><Card><small>查看便签不会清除经验未读状态。</small>
         {fox === 'exploring' && <p>{retrievalNote?.currentTask || '正在等待后台探索状态。'}</p>}
+        {fox === 'error' && <><p role="alert">{retrievalError || '本轮采风失败。'}</p><Button onClick={retryRetrieval}>重试采风</Button></>}
         {fox === 'returned' && <p>{currentUnread.length ? '本次经验已入包，逐条查看详情后才标为已读。' : '本次任务已完成，暂无本轮未读经验。'}</p>}
         {experiences.length > 0 && <Button primary onClick={() => enterBag(bagTabs[1], '我的问题', currentUnread.length ? exploreId : undefined)}>{currentUnread.length ? '查看本次收获' : '查看历史收获'}</Button>}</Card></>
       break
@@ -616,9 +617,9 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
             <p>{card.summary}</p><div className="wf-row"><Button onClick={() => see(card)}>详情与原文</Button><Button onClick={() => see(card, 'chat')}>聊聊这条经验</Button></div>
             <Button onClick={() => hideExperience(card)}>不感兴趣</Button>
           </Card>)}
-          {away || fox === 'error' ? <Button onClick={() => legacy('note')}>查看采风进度</Button> : null}
-          <Button onClick={() => legacy('backpack')}>打开经验交换</Button>
-          {!away && <Button onClick={() => legacy('chat')}>和看山商量采风目标</Button>}
+          {away || fox === 'error' ? <Button onClick={() => go('notice')}>查看采风进度</Button> : null}
+          <Button onClick={() => legacy('backpack')}>打开旧版经验交换</Button>
+          {!away && <Button onClick={() => legacy('chat')}>手动采风 · 旧版入口</Button>}
         </>}
       </>
       break
@@ -773,7 +774,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
           <small>私人手帐 · 本地保存</small><p><Button onClick={() => go('entry', { id: practice.id })}>打开手帐</Button></p></div>)}
         </div>
         {!agentJournal.length && !notebook.practices.some(practice => practice.review && (practice.journalStatus === 'ready' || !practice.journalStatus)) && <p className="wf-muted">还没有实践手帐。</p>}
-        <Button onClick={() => legacy('journal')}>查看之前的观察手账</Button></>
+        <Button onClick={() => legacy('journal')}>查看旧版观察手账</Button></>
       break
     case 'entry':
       if (!item?.review || (item.journalStatus && item.journalStatus !== 'ready')) break
