@@ -8,6 +8,7 @@ import { adoptAdjustment, appendRecord, careIntervalMs, createPractice, emptyNot
 import usePractices, { PRACTICES_USE_MOCK } from './usePractices.js'
 import { newId } from './id.js'
 import SnowhouseScene from './SnowhouseScene.jsx'
+import { highfiAssets } from '../highfiAssets.js'
 import './snowhouse.css'
 
 const demoSource = { id: 'reading-demo', title: '阅读和休息', summary: '按内容段落安排休息，而不是固定铃声。', demo: true }
@@ -335,14 +336,14 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
       actions = composer
       break
     case 'notice':
-      contents = <Card><h2>{noteStatus.title}</h2><p>{noteStatus.text}</p><small>查看便签不会清除经验未读状态。</small>
+      contents = <><h2>{noteStatus.title}</h2><p className="wf-muted">{noteStatus.text}</p><div className="wf-map-wrap"><img className="wf-map" src={highfiAssets.map} alt="探索路线：雪屋出发、雪松林遇见同路人、问答树屋听不同看法、带经验回家"/></div><Card><small>查看便签不会清除经验未读状态。</small>
         {fox === 'exploring' && <p>{retrievalNote?.currentTask || '正在等待后台探索状态。'}</p>}
         {fox === 'returned' && <p>{currentUnread.length ? '本次经验已入包，逐条查看详情后才标为已读。' : '本次任务已完成，暂无本轮未读经验。'}</p>}
-        {experiences.length > 0 && <Button onClick={() => enterBag(bagTabs[1], '我的问题', currentUnread.length ? exploreId : undefined)}>{currentUnread.length ? '查看本次收获' : '查看历史收获'}</Button>}</Card>
+        {experiences.length > 0 && <Button primary onClick={() => enterBag(bagTabs[1], '我的问题', currentUnread.length ? exploreId : undefined)}>{currentUnread.length ? '查看本次收获' : '查看历史收获'}</Button>}</Card></>
       break
     case 'bags':
-      contents = <><Card><h2>我的背包</h2><p>我的问题与实践</p><Button primary onClick={() => enterBag(bagTabs[0])}>打开我的背包</Button></Card>
-        <Card><h2>看山的背包</h2><p>带回的知乎经验{unread.length ? ' · ' + unread.length + ' 条未读' : ''}</p><Button primary onClick={() => enterBag(bagTabs[1])}>打开看山的背包</Button></Card></>
+      contents = <><Card><img className="wf-bags-image" src={highfiAssets.backpack} alt=""/><h2>我的背包</h2><p>我的问题与实践</p><Button primary onClick={() => enterBag(bagTabs[0])}>打开我的背包</Button></Card>
+        <Card><img className="wf-bags-image" src={highfiAssets.backpack} alt=""/><h2>看山的背包</h2><p>带回的知乎经验{unread.length ? ' · ' + unread.length + ' 条未读' : ''}</p><Button primary onClick={() => enterBag(bagTabs[1])}>打开看山的背包</Button></Card></>
       break
     case 'history':
       contents = <>
@@ -429,7 +430,13 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
             })
           }}>确认并保存反馈</Button><Button onClick={() => { setFeedbackCandidate(''); setFeedbackPracticeId('') }}>取消</Button>
         </Card>}
-        {draft && <Card><Button onClick={() => go('plan')}>继续编辑实践草案</Button></Card>}
+        {draft && <Card className="wf-plan-card">
+          <div className="wf-plan-heading"><h2>{draft.title || '实践草案'}</h2><small className="wf-tag">待确认</small></div>
+          <small>手动编辑的草案 · 非模型生成</small>
+          <div><small>具体行动</small><p className="wf-pre">{draft.action}</p></div>
+          <div className="wf-plan-meta"><div><small>实践周期</small><p>{draft.period || '尚未填写'}</p></div><div><small>记录频率</small><p>{draft.frequency || '尚未填写'}</p></div></div>
+          <Button primary onClick={() => go('plan')}>继续编辑实践草案</Button>
+        </Card>}
       </>
       actions = composer
       break
@@ -599,7 +606,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     case 'journal':
       contents = <><small>实践手帐 · 当前浏览器中的本地演示记录；旧观察手账另行查看</small>
         <div className="wf-journal-grid">
-        {notebook.practices.filter(practice => practice.review && (practice.journalStatus === 'ready' || !practice.journalStatus)).map(practice => <div key={practice.id} className="wf-journal-item"><div className="wf-row"><div className="wf-cover">实践<br/>手帐</div><h2>{practice.title}</h2></div>
+        {notebook.practices.filter(practice => practice.review && (practice.journalStatus === 'ready' || !practice.journalStatus)).map(practice => <div key={practice.id} className="wf-journal-item"><div className="wf-row"><img className="wf-cover" src={highfiAssets.cover} alt="实践手帐封面"/><h2>{practice.title}</h2></div>
           <small>私人手帐 · 本地保存</small><p><Button onClick={() => go('entry', { id: practice.id })}>打开手帐</Button></p></div>)}
         </div>
         {!notebook.practices.some(practice => practice.review && (practice.journalStatus === 'ready' || !practice.journalStatus)) && <p className="wf-muted">还没有实践手帐。</p>}
@@ -635,7 +642,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     {remotePractices.retry && <Button onClick={remotePractices.retry}>重试上次保存</Button>}
     <Button disabled={remotePractices.loading || Boolean(remotePractices.retry)} onClick={remotePractices.reload}>重新加载实践</Button>
   </div>
-  return <main ref={pageRoot} className={name === 'home' ? 'wireframe wf-art-home' : 'wireframe'}
+  return <main ref={pageRoot} className={`wireframe wf-page-${name}${name === 'home' ? ' wf-art-home' : ''}`}
     role={name === 'home' ? undefined : 'dialog'} aria-modal={name === 'home' ? undefined : true} aria-label={page.title || titles[name]}
     onKeyDown={event => {
       if (name === 'home' || event.key !== 'Tab' || sheet || event.target.closest('dialog')) return
@@ -645,6 +652,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
     }}>
+    {name === 'chat' && <img className="wf-chat-scene" src={highfiAssets.scene} alt=""/>}
     <header className="wf-header">
       {pages.length > 1 && <button className="wf-nav" disabled={practiceLocked} onClick={leave} aria-label={fromHome ? '返回雪屋' : '返回'}>
         <img src={'/assets/wireframe/' + (fromHome ? 'home' : 'back') + '.svg'} alt=""/>
