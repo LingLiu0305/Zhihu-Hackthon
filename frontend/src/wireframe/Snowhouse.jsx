@@ -5,13 +5,14 @@ import { PlanFields, PracticeDetail, PracticeList, ReviewPage, SharePage, shareL
 import useConversation, { useStoredState } from './useConversation.js'
 import { useConversation as useMainConversation } from '../state/useConversation.js'
 import { adoptAdjustment, appendRecord, careIntervalMs, createPractice, emptyNotebook, finishPractice, prepareJournal, shouldShowCare } from './practice.js'
-import usePractices from './usePractices.js'
+import usePractices, { PRACTICES_USE_MOCK } from './usePractices.js'
 import { newId } from './id.js'
 import SnowhouseScene from './SnowhouseScene.jsx'
 import './snowhouse.css'
 
 const demoSource = { id: 'reading-demo', title: '阅读和休息', summary: '按内容段落安排休息，而不是固定铃声。', demo: true }
 const titles = {
+  bags: '双背包', notice: '看山的便签',
   home: '看山雪屋', history: '聊天历史', chat: '和看山聊着', zhihu: '知乎内容', source: '来自知乎的内容', plan: '实践草案',
   bag: '双背包', experience: '知乎经验', practice: '我的实践', record: '记下这次的真实情况',
   follow: '和看山聊着', adjust: '调整这次实践', review: '轻量复盘', done: '我的实践',
@@ -21,17 +22,18 @@ const bagTabs = ['我的背包', '看山的背包']
 const homePage = { name: 'home', key: 'home' }
 const localPracticeFields = ['planDraft', 'recordDraft', 'followDraft', 'followRecordId', 'adjustDraft', 'adjustReasonDraft', 'journalStatus', 'sharing']
 
-export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrievalError, retryRetrieval }) {
+export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrievalError, retryRetrieval, exploreId, retrievalNote }) {
   const remotePractices = usePractices()
   const [localNotebook, save, storageError] = useStoredState('snowhouse-1205-practice-demo', emptyNotebook)
   const practiceLocked = remotePractices.saving || Boolean(remotePractices.retry)
-  const notebook = USE_MOCK ? localNotebook : { ...localNotebook, practices: remotePractices.items }
+  const notebook = PRACTICES_USE_MOCK ? localNotebook : { ...localNotebook, practices: remotePractices.items }
   const [savedExperiences, saveExperiences] = useStoredState('snowhouse-1205-experiences-' + (USE_MOCK ? 'demo' : 'live'), [])
   const [pages, setPages] = useState([homePage])
   const [sheet, setSheet] = useState(null)
   const [bag, setBag] = useState(bagTabs[0])
   const [myTab, setMyTab] = useState('我的问题')
-  const [filter, setFilter] = useState('未开始')
+  const [filter, setFilter] = useState([])
+  const [companionHome, setCompanionHome] = useState(false)
   const [ordinary, setOrdinary] = useState(false)
   const [toast, setToast] = useState('')
   const [sourceInput, setSourceInput] = useState('')
@@ -52,7 +54,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
   const { name, id, source } = page
   const item = notebook.practices.find(practice => practice.id === id)
   const plan = item ? { ...item, ...item.planDraft } : notebook.drafts.import
-  const scopedChat = name === 'chat' && Boolean(item || source)
+  const scopedChat = name === 'chat' && Boolean(item)
   const demoChat = scopedChat && USE_MOCK
   const remoteConversation = useMainConversation()
   const remoteStatus = remoteConversation.state.conversationStatus
@@ -83,10 +85,12 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
   const draft = notebook.drafts.import
   const adjustment = item?.adjustDraft ?? ''
   const active = notebook.practices.find(practice => shouldShowCare(practice))
-  const away = fox === 'exploring'
+  const away = fox === 'exploring' && !companionHome
+  useEffect(() => { if (fox !== 'exploring') setCompanionHome(false) }, [fox])
   useEffect(() => {
     if (!cards.length) return
     const returned = cards.map(card => ({
+      exploreId,
       ...card, id: card.id, title: card.title, summary: card.summary || card.note || card.content,
       url: safeSourceUrl(card.sourceUrl || card.url || card.source?.url),
       cardMode: card.cardMode || cardMode || (card.demo === true ? 'demo' : 'source'),
@@ -94,11 +98,12 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     }))
     const ids = new Set(returned.map(card => card.id))
     saveExperiences(previous => [...returned, ...previous.filter(card => !ids.has(card.id))])
-  }, [cards, cardMode])
+  }, [cards, cardMode, exploreId])
   const experiences = savedExperiences.filter(card => !notebook.hidden.includes(card.id))
   const unread = experiences.filter(card => !notebook.seen.includes(card.id))
-  const noteStatus = away ? { title: '看山出去采风了', text: '可能出去 1–4 小时；想聊随时找我。' }
-      : unread.length ? { title: '看山带回新收获', text: unread.length + ' 条经验，去背包看看吧。' }
+  const currentUnread = unread.filter(card => exploreId && card.exploreId === exploreId)
+  const noteStatus = fox === 'exploring' && companionHome ? { title: '已回家陪你，探索继续', text: '聊天与后台检索各自进行。' } : away ? { title: '看山出去采风了', text: '1–4 小时是叙事提示，并非倒计时。' }
+      : fox === 'returned' && currentUnread.length ? { title: '看山带回新收获', text: currentUnread.length + ' 条本轮经验，去背包看看吧。' }
         : fox === 'error' ? { title: '采风遇到问题', text: '可在看山的背包查看进度。' }
           : { title: '看山在家', text: '想到什么，都可以和我说。' }
   const fromHome = pages.at(-2)?.name === 'home'
@@ -147,6 +152,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
   }, [thread.messages.length, name, page.anchor, page.key])
 
   function go(next, data = {}, replace = false) {
+    if (next === 'source') next = 'chat'
     if (next === 'record') setRecordSaved(false)
     if (next === 'chat') setIncludeContext(false)
     remember()
@@ -192,12 +198,12 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
       practice.id === practiceId ? change(practice) : practice) }))
   }
   function editLocal(patch) {
-    return USE_MOCK
+    return PRACTICES_USE_MOCK
       ? changePractice(id, practice => ({ ...practice, ...patch }))
       : remotePractices.editLocal(id, patch)
   }
   function persist(practice, change, onSuccess) {
-    if (USE_MOCK) {
+    if (PRACTICES_USE_MOCK) {
       if (changePractice(practice.id, change)) onSuccess?.()
       else setToast('保存未成功，输入仍保留。')
       return
@@ -215,7 +221,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     persist(item, typeof patch === 'function' ? patch : practice => ({ ...practice, ...patch }), onSuccess)
   }
   function editPlan(patch) {
-    return USE_MOCK ? editLocal(patch) : editLocal({ planDraft: { ...item.planDraft, ...patch } })
+    return PRACTICES_USE_MOCK ? editLocal(patch) : editLocal({ planDraft: { ...item.planDraft, ...patch } })
   }
   function editDraft(patch) {
     return save(previous => ({ ...previous, drafts: { ...previous.drafts, import: { ...draft, ...patch } } }), true)
@@ -241,7 +247,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     if ((!draft.id || !draft.practiceId) && !editDraft(confirmedDraft)) return
     const existing = notebook.practices.find(practice => practice.draftId === confirmedDraft.id)
     const practiceId = existing?.id || confirmedDraft.practiceId
-    if (!USE_MOCK) {
+    if (!PRACTICES_USE_MOCK) {
       const finish = () => {
         save(previous => {
           const drafts = { ...previous.drafts }
@@ -265,10 +271,10 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     if (!persisted) { setToast('保存未成功，草案仍保留；请重试。'); return }
     go('practice', { id: practiceId }, true)
   }
-  function enterBag(tab = bagTabs[0], mine = '我的问题') {
+  function enterBag(tab = bagTabs[0], mine = '我的问题', batchId) {
     setBag(tab)
     setMyTab(mine)
-    go('bag')
+    go('bag', { batchId })
   }
   function hideExperience(card) {
     const persisted = save(previous => ({ ...previous, hidden: [...new Set([...previous.hidden, card.id])] }))
@@ -290,6 +296,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
   const recordablePractices = notebook.practices.filter(practice => ['active', 'paused'].includes(practice.status))
   const sourceKey = source?.id || source?.url
   function sendMessage() {
+    if (fox === 'exploring') setCompanionHome(true)
     thread.send(scopedChat && includeContext ? context : '')
   }
   useEffect(() => {
@@ -321,10 +328,21 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
         onCare={!away && active ? () => go('follow', { id: active.id }) : undefined}
         onOpen={{
           chat: () => chat(),
-          backpack: () => enterBag(unread.length ? bagTabs[1] : bagTabs[0]),
+          memo: () => go('notice'),
+          backpack: () => go('bags'),
           journal: () => go('journal'),
         }}/>
       actions = composer
+      break
+    case 'notice':
+      contents = <Card><h2>{noteStatus.title}</h2><p>{noteStatus.text}</p><small>查看便签不会清除经验未读状态。</small>
+        {fox === 'exploring' && <p>{retrievalNote?.currentTask || '正在等待后台探索状态。'}</p>}
+        {fox === 'returned' && <p>{currentUnread.length ? '本次经验已入包，逐条查看详情后才标为已读。' : '本次任务已完成，暂无本轮未读经验。'}</p>}
+        {experiences.length > 0 && <Button onClick={() => enterBag(bagTabs[1], '我的问题', currentUnread.length ? exploreId : undefined)}>{currentUnread.length ? '查看本次收获' : '查看历史收获'}</Button>}</Card>
+      break
+    case 'bags':
+      contents = <><Card><h2>我的背包</h2><p>我的问题与实践</p><Button primary onClick={() => enterBag(bagTabs[0])}>打开我的背包</Button></Card>
+        <Card><h2>看山的背包</h2><p>带回的知乎经验{unread.length ? ' · ' + unread.length + ' 条未读' : ''}</p><Button primary onClick={() => enterBag(bagTabs[1])}>打开看山的背包</Button></Card></>
       break
     case 'history':
       contents = <>
@@ -352,6 +370,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
           <p>{source?.title || item.title}</p>
           {source?.summary && <p>{source.summary}</p>}
           {source && <SourceLink source={source}/>}
+          {source && <Button onClick={() => prepare(source)}>依据来源编辑实践草案 · 用户确认后保存</Button>}
           {item && <Button onClick={() => go('practice', { id })}>查看这次实践</Button>}
         </Card>}
         {thread.loading && <p role="status">正在恢复这段对话…</p>}
@@ -446,8 +465,8 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
         <Tabs label="双背包" choices={bagTabs} value={bag} onChange={value => { remember(); setBag(value) }}/>
         {bag === bagTabs[0] ? <>
           <Tabs label="我的背包" choices={['我的问题', '我的实践']} value={myTab} onChange={value => { remember(); setMyTab(value) }}/>
-          {myTab === '我的实践' ? <>{USE_MOCK && <small>此浏览器中的本地演示实践。</small>}
-            {(USE_MOCK || remotePractices.ready) && <PracticeList items={notebook.practices} filter={filter} setFilter={value => { remember(); setFilter(value) }} open={id => go('practice', { id })}/>}</> : <>
+          {myTab === '我的实践' ? <><small>{PRACTICES_USE_MOCK ? '此浏览器中的本地演示实践。' : '服务端实践；输入草稿、手帐和公开预览仍本地保存。'}</small>
+            {(PRACTICES_USE_MOCK || remotePractices.ready) && <PracticeList items={notebook.practices} filter={filter} setFilter={value => { remember(); setFilter(value) }} open={id => go('practice', { id })}/>}</> : <>
             {!questions.length && <p className="wf-muted">还没有确认的问题。</p>}
             {questions.map(question => <Card key={question.id}><h2>{question.text}</h2><small className="wf-tag">已确认</small>
               <Button onClick={() => { thread.write(question.text); chat() }}>继续讨论</Button>
@@ -466,10 +485,11 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
               </Button>) : '暂无聊天记录'}</Card>}
           </>}
         </> : <>
-          <p className="wf-muted">{away ? '看山正在采风，已带回的卡片仍可查看' : fox === 'error' ? '采风失败，已有卡片仍保留' : unread.length ? '新收获 ' + unread.length + '。未读优先，随后按带回时间排列' : '本轮没有新收获，零结果也可以继续聊天'}</p>
+          {page.batchId && <p>正在查看便签关联批次；本轮经验标为“本次”，历史经验仍保留。</p>}
+          <p className="wf-muted">{away ? '看山正在采风，已带回的卡片仍可查看' : fox === 'error' ? '采风失败，已有卡片仍保留' : unread.length ? '未读经验 ' + unread.length + '。逐条查看详情后标记已读' : '暂无未读经验，零结果也可以继续聊天'}</p>
           {fox === 'error' && <Card><p role="alert">{retrievalError || '检索失败，请查看进度并重试。'}</p><Button onClick={retryRetrieval}>重试采风</Button></Card>}
           {[...unread, ...experiences.filter(card => notebook.seen.includes(card.id))].map(card => <Card key={card.id}><h2>{card.title}</h2>
-            <small className="wf-tag">{notebook.seen.includes(card.id) ? '已读' : '未读'}{card.demo ? ' · 演示' : ''}</small>
+            <small className="wf-tag">{notebook.seen.includes(card.id) ? '已读' : '未读'}{page.batchId && card.exploreId === page.batchId ? ' · 本次' : ''}{card.demo ? ' · 演示' : ''}</small>
             <p>{card.summary}</p><div className="wf-row"><Button onClick={() => see(card)}>详情与原文</Button><Button onClick={() => see(card, 'chat')}>聊聊这条经验</Button></div>
             <Button onClick={() => hideExperience(card)}>不感兴趣</Button>
           </Card>)}
@@ -492,11 +512,11 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     }
     case 'practice':
       if (item) {
-        contents = <PracticeDetail item={item} go={go} edit={edit} openChat={chat} confirm={setSheet} live={!USE_MOCK} onEdit={() => go('plan', { id })} remove={() => {
+        contents = <PracticeDetail item={item} go={go} edit={edit} openChat={chat} confirm={setSheet} live={!PRACTICES_USE_MOCK} onEdit={() => go('plan', { id })} remove={() => {
           const undo = revision => {
             back()
             setSheet({ title: '实践已删除', text: '如需恢复这份未开始的实践，请点击撤销。', label: '撤销删除', action: () => {
-              if (!USE_MOCK) {
+              if (!PRACTICES_USE_MOCK) {
                 remotePractices.save({ ...item, revision }, () => setToast('实践已恢复。'))
                 return
               }
@@ -504,7 +524,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
               setToast(restored ? '实践已恢复。' : '恢复未保存，请重试。')
             } })
           }
-          if (!USE_MOCK) {
+          if (!PRACTICES_USE_MOCK) {
             remotePractices.remove(item, data => undo(data.revision))
             return
           }
@@ -578,19 +598,24 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
       break
     case 'journal':
       contents = <><small>实践手帐 · 当前浏览器中的本地演示记录；旧观察手账另行查看</small>
+        <div className="wf-journal-grid">
         {notebook.practices.filter(practice => practice.review && (practice.journalStatus === 'ready' || !practice.journalStatus)).map(practice => <div key={practice.id} className="wf-journal-item"><div className="wf-row"><div className="wf-cover">实践<br/>手帐</div><h2>{practice.title}</h2></div>
-          <small>{shareLabels[practice.sharing]}</small><p><Button onClick={() => go('entry', { id: practice.id })}>打开手帐</Button></p></div>)}
+          <small>私人手帐 · 本地保存</small><p><Button onClick={() => go('entry', { id: practice.id })}>打开手帐</Button></p></div>)}
+        </div>
         {!notebook.practices.some(practice => practice.review && (practice.journalStatus === 'ready' || !practice.journalStatus)) && <p className="wf-muted">还没有实践手帐。</p>}
         <Button onClick={() => legacy('journal')}>查看之前的观察手账</Button></>
       break
     case 'entry':
       if (!item?.review || (item.journalStatus && item.journalStatus !== 'ready')) break
-      contents = <><h2>{item.title}</h2><small>{shareLabels[item.sharing] || '仅自己可见'} · 本地演示手帐</small><Card><small>本地拼装的实践回顾 · 非模型整理</small><p>{item.review.summary}</p><p>是否尝试：{item.review.attempted}；适用感受：{item.review.result}；下一步：{item.review.next}</p></Card>
+      contents = <><h2>{item.title}</h2><small>私人 · 手帐内容与个人感想仅本地保存</small><Card><small>本地拼装的实践回顾 · 非模型整理</small><p>{item.review.summary}</p><p>是否尝试：{item.review.attempted}；适用感受：{item.review.result}；下一步：{item.review.next}</p></Card>
         <Button onClick={() => go('practice', { id })}>查看完整实践与真实记录</Button>
         {item.sharing === 'published' && <small>这是你的自行标记，尚未获得知乎系统核验。</small>}
         <Field label="我的个人感想 · 默认私人" multiline value={item.privateDraft} onChange={event => editLocal({ privateDraft: event.target.value })}/>
         <Button onClick={() => { const persisted = editLocal({ privateNote: item.privateDraft }); setToast(persisted ? '私人手帐已保存' : '保存失败，输入仍保留。') }}>保存私人手帐</Button></>
-      actions = footer(<Button primary onClick={() => go('share', { id })}>预览公开经验帖</Button>)
+      actions = footer(<Button primary onClick={() => {
+        if (editLocal({ privateNote: item.privateDraft })) go('share', { id })
+        else setToast('私人版本尚未保存，原输入仍保留。')
+      }}>保存私人版本并预览公开草稿</Button>)
       break
     case 'share':
       if (item?.review) contents = <SharePage item={item} edit={editLocal} close={back} footer={children => <div className="wf-inline-footer">{footer(children)}</div>}/>
@@ -608,12 +633,12 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
   const practiceError = remotePractices.error && <div role="alert">
     <p>{remotePractices.error}</p>
     {remotePractices.retry && <Button onClick={remotePractices.retry}>重试上次保存</Button>}
-    <Button disabled={remotePractices.loading} onClick={remotePractices.reload}>重新加载实践</Button>
+    <Button disabled={remotePractices.loading || Boolean(remotePractices.retry)} onClick={remotePractices.reload}>重新加载实践</Button>
   </div>
   return <main ref={pageRoot} className={name === 'home' ? 'wireframe wf-art-home' : 'wireframe'}
     role={name === 'home' ? undefined : 'dialog'} aria-modal={name === 'home' ? undefined : true} aria-label={page.title || titles[name]}
     onKeyDown={event => {
-      if (name === 'home' || event.key !== 'Tab' || sheet) return
+      if (name === 'home' || event.key !== 'Tab' || sheet || event.target.closest('dialog')) return
       const controls = [...pageRoot.current.querySelectorAll('button:not(:disabled),a[href],input:not(:disabled),textarea:not(:disabled),select:not(:disabled),summary')]
         .filter(element => element.getClientRects().length && element.tabIndex >= 0)
       const first = controls[0], last = controls.at(-1)
@@ -627,8 +652,8 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
       <h1>{page.title || titles[name]}</h1>
       {name === 'home' && <button className="wf-mode wf-demo-entry" onClick={demoMenu}>内容演示</button>}
       {name === 'chat' && <div className="wf-mode">{demoChat ? '本地模拟对话' : '服务端文字对话'}</div>}
-      {name !== 'home' && name !== 'chat' && (USE_MOCK || ['zhihu','done','entry','share'].includes(name)) &&
-        <div className="wf-mode">{USE_MOCK ? '本地模拟模式' : '本地演示内容'}</div>}
+      {['plan','practice','record','follow','adjust','review'].includes(name) && <div className="wf-mode">{PRACTICES_USE_MOCK ? '本地演示实践' : '服务端实践 · 草稿本地保存'}</div>}
+      {['zhihu','done','journal','entry','share'].includes(name) && <div className="wf-mode">本地草稿 / 内容演示</div>}
       {name === 'chat' && <button className="wf-more" onClick={chatMenu} aria-label="更多操作" aria-haspopup="dialog">···</button>}
     </header>
     <div className={'wf-body wf-body-' + name} ref={body} onScroll={event => {

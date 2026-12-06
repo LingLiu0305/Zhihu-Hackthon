@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, Card, Field, Tabs } from './ui.jsx'
+import { Button, Card, Field, Sheet } from './ui.jsx'
 import { publicPost, statuses } from './practice.js'
 
 export const shareLabels = {
@@ -18,13 +18,19 @@ export function PlanFields({ draft, edit }) {
 }
 
 export function PracticeList({ items, filter, setFilter, open }) {
+  const [choosing, setChoosing] = useState(false)
+  const [draft, setDraft] = useState([])
   const filters = ['未开始', '进行中', '已结束']
   const belongsToFilter = item => {
-    if (filter === '进行中') return item.status === 'active' || item.status === 'paused'
-    return statuses[item.status] === filter
+    const selected = Array.isArray(filter) ? filter : []
+    return !selected.length || selected.includes(['active', 'paused'].includes(item.status) ? '进行中' : statuses[item.status])
   }
   return <>
-    <Tabs label="实践状态" choices={filters} value={filter} onChange={setFilter}/>
+    <Button onClick={() => { setDraft(Array.isArray(filter) ? filter : []); setChoosing(true) }}>筛选状态 · {filter.length ? filter.join('、') : '全部'}</Button>
+    {choosing && <Sheet title="实践状态筛选" close={() => setChoosing(false)}>
+      {filters.map(value => <label className="wf-choice" key={value}><input type="checkbox" checked={draft.includes(value)} onChange={() => setDraft(previous => previous.includes(value) ? previous.filter(item => item !== value) : [...previous, value])}/>{value}</label>)}
+      <Button onClick={() => setDraft([])}>重置为全部</Button><Button primary onClick={() => { setFilter(draft); setChoosing(false) }}>确认筛选</Button>
+    </Sheet>}
     {items.filter(belongsToFilter).map(item => <Card key={item.id}>
       <h2>{item.title}</h2><p>{item.action}</p>{item.status === 'paused' && <small className="wf-tag">已搁置 · 暂停关心，仍在进行中</small>}
       <Button onClick={() => open(item.id)}>查看这次实践</Button>
@@ -109,6 +115,7 @@ export function ReviewPage({ item, edit, submit, footer, close }) {
 }
 
 export function SharePage({ item, edit, close, footer }) {
+  const [demoCopy, setDemoCopy] = useState(false)
   const initialBody = publicPost(item).split('\n\n').slice(1).join('\n\n')
   const [title, setTitle] = useState(item.publicTitleDraft ?? item.title)
   const [body, setBody] = useState(item.publicBodyDraft ?? initialBody)
@@ -146,12 +153,12 @@ export function SharePage({ item, edit, close, footer }) {
     {copied && <p role="status">已复制到剪贴板，尚未发布。</p>}
     {item.sharing === 'opened' && <p role="status">已打开知乎；是否发布仍由你确认。</p>}
     {item.sharing === 'published' && <p role="status">你已自报发布，尚未得到知乎核验。</p>}
-    {['opened', 'published'].includes(item.sharing) && <Card><h2>这次发布了吗？</h2>
-      <Button onClick={() => edit({ sharing: 'published', selfReportedAt: new Date().toISOString() })}>我已发布 · 未核验</Button>
-      <Button onClick={() => edit({ sharing: 'copied' })}>还没发 / 暂不确定</Button>
-    </Card>}
+    <label className="wf-choice"><input type="checkbox" disabled/>匿名发布 · 尚未接通</label>
+    <p>正式发布接口尚未接通。当前内容仍为私人草稿，复制和自报均不代表公开。</p>
     {footer(<>
-      <Button primary disabled={copying || !title.trim() || !body.trim()} onClick={copy}>{copying ? '正在复制…' : '确认内容并复制'}</Button>
+      <Button primary disabled>确认发布 · 尚未接通</Button>
+      <Button onClick={() => setDemoCopy(!demoCopy)}>复制演示工具{demoCopy ? ' · 收起' : ''}</Button>
+      {demoCopy && <Button disabled={copying || !title.trim() || !body.trim()} onClick={copy}>{copying ? '正在复制…' : '演示：确认内容并复制'}</Button>}
       {(copied || item.copiedPost) && <Button onClick={() => {
         const opened = window.open('https://www.zhihu.com/creator', '_blank')
         if (!opened) { setError('未能打开知乎，请允许新窗口后重试。'); return }

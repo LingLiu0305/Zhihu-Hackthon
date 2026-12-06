@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { request, USE_MOCK } from '../services/api.js'
+import { request } from '../services/api.js'
 import { useStoredState } from './useConversation.js'
 
 const path = '/api/practices'
+export const PRACTICES_USE_MOCK = import.meta.env.VITE_PRACTICES_USE_MOCK === 'true'
 const options = { timeoutMs: 10000 }
 const serverFields = [
   'id', 'draftId', 'title', 'action', 'period', 'frequency', 'source', 'status',
@@ -14,7 +15,7 @@ const toDocument = item => Object.fromEntries(serverFields.map(key => [key, item
 export default function usePractices() {
   const [items, setItems] = useState([])
   const [drafts, setDrafts, storageError] = useStoredState('snowhouse-1205-live-practice-drafts', {})
-  const [loading, setLoading] = useState(!USE_MOCK)
+  const [loading, setLoading] = useState(!PRACTICES_USE_MOCK)
   const [ready, setReady] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -24,7 +25,7 @@ export default function usePractices() {
   const controller = useRef(null)
 
   async function reload() {
-    if (running.current) return
+    if (running.current || pending.current) return
     controller.current?.abort()
     const current = new AbortController()
     controller.current = current
@@ -44,12 +45,12 @@ export default function usePractices() {
   }
 
   useEffect(() => {
-    if (!USE_MOCK) reload()
+    if (!PRACTICES_USE_MOCK) reload()
     return () => controller.current?.abort()
   }, [])
 
   function editLocal(id, patch) {
-    return setDrafts(previous => ({ ...previous, [id]: { ...previous[id], ...patch } }))
+    return setDrafts(previous => ({ ...previous, [id]: { ...previous[id], ...patch } }), true)
   }
 
   async function run(operation) {
@@ -74,6 +75,13 @@ export default function usePractices() {
       pending.current = uncertain ? operation : null
       setRetry(uncertain ? () => () => run(operation) : null)
       setError(error.message)
+      if (error.status === 409) {
+        try {
+          const latest = await request(path, {}, options)
+          setItems(latest.practices)
+          setError('实践已被更新。已读取最新版本，编辑草稿仍保留；请核对后手动重新提交。')
+        } catch { setError('版本冲突，读取最新实践失败；草稿仍保留，请重新加载。') }
+      }
     } finally {
       running.current = false
       setSaving(false)

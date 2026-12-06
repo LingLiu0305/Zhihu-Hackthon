@@ -205,7 +205,7 @@ export default function App() {
   const toggleCard = (side, id) => { invalidateAnalysis(); dispatch({ type: Action.TOGGLE_CARD, side, id }) }
 
   return <div className="stage wf-stage">
-    <Snowhouse fox={state.fox} cards={state.cards.fox} cardMode={state.cardMode} legacy={openLegacyPanel} busy={stage === 'exploring'} retrievalError={error} retryRetrieval={retry}/>
+    <Snowhouse fox={state.fox} cards={state.cards.fox} cardMode={state.cardMode} legacy={openLegacyPanel} busy={stage === 'exploring'} retrievalError={error} retryRetrieval={retry} exploreId={state.exploreId} retrievalNote={state.note}/>
     {state.panel === Panel.EXPLORE && <ChatPanel onClose={close} onConfirm={startGoal} loading={stage === 'goal-loading'} exploring={stage === 'exploring'} goalDraft={goalDraft} onExplore={explore} error={error}/>}
     {state.panel === Panel.NOTE && <NotePanel cardMode={state.cardMode} onClose={close} note={state.note} fox={state.fox} cards={state.cards} error={error} onRetry={retry} mock={api.USE_MOCK} feedback={feedback} onFeedback={updateFeedback} goal={state.goal} onGoBackpack={() => open(Panel.BACKPACK)}/>}
     {state.panel === Panel.BACKPACK && <BackpackPanel cardMode={state.cardMode} onClose={close} fox={state.fox} cards={state.cards} selected={state.selected} onOpenExplore={() => open(Panel.EXPLORE)} analysis={stage === 'analyzed' ? state.analysis : null} analysisRevision={analysisRevision} analysisFeedback={analysisFeedback} loading={stage === 'analyzing'} saving={saving} feedback={feedback} onFeedback={updateFeedback} onToggle={toggleCard} onSubmit={analyze} onSave={save} error={error} goal={state.goal}/>}
