@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import AnimationPreview from './AnimationPreview.jsx'
 import { animationAssets } from '../animationAssets.js'
 import { highfiAssets } from '../highfiAssets.js'
+import { coreAssets, characterPlacement, devToolsEnabled } from '../coreAssets.js'
 
 const assetRoot = '/assets/main-menu-v1/'
 const canvas = { width: 853, height: 1844 }
@@ -21,13 +22,22 @@ function localRect([left, top, width, height], [parentLeft, parentTop]) {
   return { left: left - parentLeft, top: top - parentTop, width, height }
 }
 
-const foxBounds = [277, 1010, 264, 382]
+let greetingShown = false
 
-export default function SnowhouseScene({ away, unread, noteStatus, onOpen, onCare }) {
-  const [previewEnabled, setPreviewEnabled] = useState(false)
+export default function SnowhouseScene({ away, returned, unread, noteStatus, onOpen, onCare }) {
+  const [previewEnabled, setPreviewEnabled] = useState(true)
   const [playing, setPlaying] = useState(null)
   const play = id => setPlaying({ id, token: performance.now() })
   useEffect(() => { if (away) setPlaying(null) }, [away])
+  useEffect(() => {
+    if (away || !previewEnabled || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    if (!greetingShown) { greetingShown = true; play('greeting') }
+    const timer = setInterval(() => { if (!document.hidden) setPlaying(previous => previous || { id: 'idle', token: performance.now() }) }, 90000)
+    return () => clearInterval(timer)
+  }, [away, previewEnabled])
+  const pose = away ? coreAssets.depart : returned ? coreAssets.returned : coreAssets.idle
+  const placement = characterPlacement(pose)
+  const Character = away ? 'div' : 'button'
   const scene = useRef(null)
   const artboard = useRef(null)
 
@@ -61,15 +71,15 @@ export default function SnowhouseScene({ away, unread, noteStatus, onOpen, onCar
           {id === 'backpack' && unread > 0 && <span className="wf-scene-unread" aria-hidden="true">{unread}</span>}
         </Element>
       })}
-      {!away && <button className="wf-scene-fox"
-        style={rect(foxBounds)} type="button" onClick={onOpen.chat} aria-label="和看山聊天">
-        <img style={{ visibility: previewEnabled && playing ? 'hidden' : undefined }} src={highfiAssets.standing} alt="" draggable="false"/>
-      </button>}
+      <Character className="wf-scene-fox" style={placement.hit}
+        {...(!away ? { type: 'button', onClick: onOpen.chat, 'aria-label': '和看山聊天' } : { 'aria-label': '看山已外出，静态状态示意' })}>
+        <img style={{ ...placement.image, visibility: !away && previewEnabled && playing ? 'hidden' : undefined }} src={pose.src} alt="" draggable="false"/>
+      </Character>
       {!away && previewEnabled && playing && <AnimationPreview key={playing.token} command={playing}
         onDone={token => setPlaying(previous => previous?.token === token ? null : previous)}/>}
     </div>
     <div className="wf-scene-note" role="status"><strong>{noteStatus.title}</strong><p>{noteStatus.text}</p></div>
-    <details className="wf-animation-controls">
+    {devToolsEnabled && <details className="wf-animation-controls">
       <summary>动画预览</summary>
       <label><input type="checkbox" checked={previewEnabled} onChange={event => { setPreviewEnabled(event.target.checked); setPlaying(null) }}/>
         启用站姿素材预览</label>
@@ -77,7 +87,7 @@ export default function SnowhouseScene({ away, unread, noteStatus, onOpen, onCar
       {Object.entries(animationAssets).map(([id, asset]) => <button key={id} disabled={!previewEnabled || away} onClick={() => play(id)}>{asset.label} · 播放一次</button>)}
       <button disabled={!playing} onClick={() => setPlaying(null)}>停止并恢复站姿</button>
       <small role="status">{playing ? animationAssets[playing.id].label + '：加载后播放一次' : '静态站姿'}{away ? ' · 角色外出，暂不可播放' : ''}</small>
-    </details>
+    </details>}
     {onCare && <div className="wf-scene-care"><p>最近还顺利吗？如果累了，我们可以一起调整。</p>
       <button onClick={onCare}>聊聊这次实践</button></div>}
   </div>

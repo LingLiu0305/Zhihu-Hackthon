@@ -4,6 +4,22 @@ import { conversationReducer, initialConversationState } from '../src/state/useC
 import { postConversation } from '../src/services/conversation.js'
 
 const fresh = () => structuredClone(initialConversationState)
+
+test('explicit new chat preserves draft and unavailable session, then GET initialization enables sending', () => {
+  const pending = { requestId: 'unchanged', content: '保留待发内容', conversationId: 'conv_missing', optimisticId: 'local-missing' }
+  let state = { ...fresh(), conversation: { ...fresh().conversation, conversationId: 'conv_missing', draft: '' },
+    conversationStatus: { status: 'restore_error', errorCode: 'CONVERSATION_NOT_FOUND', pendingMessage: pending }, sessions: {} }
+  state = conversationReducer(state, { type: 'new-chat' })
+  assert.equal(state.conversation.draft, pending.content)
+  assert.equal(state.conversationStatus.status, 'idle')
+  assert.equal(state.sessions.conv_missing.pending.requestId, pending.requestId)
+  state = conversationReducer(state, { type: 'restore-start' })
+  assert.equal(state.conversationStatus.status, 'loading')
+  state = conversationReducer(state, { type: 'restore-success', conversationId: null, messages: [] })
+  assert.equal(state.conversationStatus.status, 'ready')
+  assert.equal(state.conversation.draft, pending.content)
+  assert.equal(state.conversationStatus.pendingMessage, null)
+})
 const serverUser = (messageId, content) => ({ messageId, role: 'user', content, createdAt: '2026-12-02T00:00:00.000Z' })
 const serverAssistant = messageId => ({ messageId, role: 'assistant', content: 'reply', createdAt: '2026-12-02T00:00:01.000Z' })
 

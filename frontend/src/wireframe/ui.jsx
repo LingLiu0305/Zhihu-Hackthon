@@ -8,6 +8,12 @@ export function Card({ children, className = '', ...props }) {
   return <section className={`wf-card ${className}`} {...props}>{children}</section>
 }
 
+export function BagChoice({ title, detail, image, onClick }) {
+  return <button type="button" className="wf-bag-choice wf-card" onClick={onClick} aria-label={'打开' + title}>
+    <img className="wf-bags-image" src={image} alt=""/><h2>{title}</h2><p>{detail}</p><span className="wf-primary">打开{title}</span>
+  </button>
+}
+
 export function Tabs({ choices, value, onChange, label }) {
   return <div className="wf-tabs" role="group" aria-label={label}>
     {choices.map(choice => <button key={choice} aria-pressed={choice === value} onClick={() => onChange(choice)}>{choice}</button>)}
