@@ -116,6 +116,13 @@ CREATE INDEX conversation_practices_list_idx ON conversation_practices(session_i
 PRAGMA user_version = 6;
 `
 
+const schemaV7 = `
+ALTER TABLE conversation_practices ADD COLUMN feedback_revision INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE conversation_practices ADD COLUMN review_json TEXT;
+UPDATE conversation_practices SET feedback_revision = 1 WHERE feedback_at IS NOT NULL;
+PRAGMA user_version = 7;
+`
+
 function decodeConversationPractice(row) {
   if (!row) return null
   return {
@@ -129,6 +136,8 @@ function decodeConversationPractice(row) {
     feedback: row.feedback,
     startedAt: row.started_at,
     feedbackAt: row.feedback_at,
+    feedbackRevision: row.feedback_revision,
+    review: row.review_json ? JSON.parse(row.review_json) : null,
   }
 }
 
@@ -192,6 +201,7 @@ export function createStore(databasePath = defaultDatabasePath()) {
     if (version < 4) db.exec(schemaV4)
     if (version < 5) db.exec(schemaV5)
     if (version < 6) db.exec(schemaV6)
+    if (version < 7) db.exec(schemaV7)
     db.exec('COMMIT')
   } catch (error) {
     try { db.exec('ROLLBACK') } catch {}
@@ -202,6 +212,7 @@ export function createStore(databasePath = defaultDatabasePath()) {
   const findExploration = db.prepare('SELECT * FROM explorations WHERE session_id = ? AND id = ?')
   const findRequest = db.prepare('SELECT * FROM explorations WHERE session_id = ? AND request_id = ?')
 
+  const findConversationPractice = db.prepare('SELECT * FROM conversation_practices WHERE session_id = ? AND id = ?')
   const findTurn = db.prepare('SELECT * FROM conversation_turns WHERE session_id = ? AND request_id = ?')
   const findRecentTurns = db.prepare(`SELECT * FROM conversation_turns
     WHERE session_id = ? AND conversation_id = ? ORDER BY position DESC LIMIT ?`)
@@ -415,15 +426,53 @@ export function createStore(databasePath = defaultDatabasePath()) {
         WHERE session_id = ? AND conversation_id = ? AND message_id = ?`).get(sessionId, conversationId, messageId))
     },
     getConversationPractice(sessionId, id) {
-      return decodeConversationPractice(db.prepare('SELECT * FROM conversation_practices WHERE session_id = ? AND id = ?').get(sessionId, id))
+      return decodeConversationPractice(findConversationPractice.get(sessionId, id))
     },
     listConversationPractices(sessionId) {
       return db.prepare('SELECT * FROM conversation_practices WHERE session_id = ? ORDER BY started_at DESC, id')
         .all(sessionId).map(decodeConversationPractice)
     },
     saveConversationPracticeFeedback(sessionId, id, feedback) {
-      return decodeConversationPractice(db.prepare(`UPDATE conversation_practices SET feedback = ?, feedback_at = ?
-        WHERE session_id = ? AND id = ? RETURNING *`).get(feedback, Date.now(), sessionId, id))
+      const updated = db.prepare(`UPDATE conversation_practices SET feedback = ?, feedback_at = ?,
+          feedback_revision = feedback_revision + 1, review_json = NULL
+        WHERE session_id = ? AND id = ? AND feedback <> ? RETURNING *`)
+        .get(feedback, Date.now(), sessionId, id, feedback)
+      return decodeConversationPractice(updated ?? findConversationPractice.get(sessionId, id))
+    },
+    saveConversationPracticeReview(sessionId, id, feedbackRevision, review) {
+      db.prepare(`UPDATE conversation_practices SET review_json = ?
+        WHERE session_id = ? AND id = ? AND feedback_revision = ? AND review_json IS NULL`)
+        .run(JSON.stringify(review), sessionId, id, feedbackRevision)
+      return decodeConversationPractice(findConversationPractice.get(sessionId, id))
+    },
+    saveConversationPracticeJournal(sessionId, id, feedbackRevision, review) {
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        const practice = decodeConversationPractice(findConversationPractice.get(sessionId, id))
+        if (!practice || practice.feedbackRevision !== feedbackRevision || !practice.review) {
+          db.exec('COMMIT')
+          return { practice, entry: null }
+        }
+        const entry = {
+          practiceId: id,
+          goal: practice.title,
+          firstAction: practice.firstAction,
+          tried: practice.feedback,
+          analysis: review.analysis,
+          next: review.next,
+          time: new Date(practice.feedbackAt).toISOString(),
+        }
+        db.prepare(`INSERT INTO journal_entries(session_id, entry_id, entry_json, created_at)
+          VALUES (?, ?, ?, ?) ON CONFLICT(session_id, entry_id) DO UPDATE SET entry_json = excluded.entry_json`)
+          .run(sessionId, id, JSON.stringify(entry), Date.now())
+        db.prepare('UPDATE conversation_practices SET review_json = ? WHERE session_id = ? AND id = ?')
+          .run(JSON.stringify(review), sessionId, id)
+        db.exec('COMMIT')
+        return { practice: { ...practice, review }, entry }
+      } catch (error) {
+        try { db.exec('ROLLBACK') } catch {}
+        throw error
+      }
     },
     getConversationTurn(sessionId, requestId) {
       return decodeConversationTurn(findTurn.get(sessionId, requestId))

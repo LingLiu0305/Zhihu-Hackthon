@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { getChatPractice, listChatPractices, saveChatPracticeFeedback, startChatPractice } from '../services/conversation.js'
 import ConversationPlanCard from './ConversationPlanCard.jsx'
+import ChatPracticeReview from './ChatPracticeReview.jsx'
 
 export function ChatPracticeStart({ draft, onStarted }) {
   const [firstAction, setFirstAction] = useState(draft.firstAction)
@@ -80,7 +81,7 @@ export function ChatPracticeList({ onOpen }) {
   ))
 }
 
-export function ChatPracticeDetail({ id, initialPractice }) {
+export function ChatPracticeDetail({ id, initialPractice, onJournalSaved }) {
   const [practice, setPractice] = useState(initialPractice)
   const [feedback, setFeedback] = useState(initialPractice?.feedback ?? '')
   const [error, setError] = useState('')
@@ -143,6 +144,8 @@ export function ChatPracticeDetail({ id, initialPractice }) {
           {busy ? '正在保存…' : '保存记录'}
         </button>
       </form>
+      {practice.feedback && <ChatPracticeReview key={practice.feedbackRevision} practice={practice}
+        disabled={busy || feedback.trim() !== practice.feedback} onJournalSaved={onJournalSaved} />}
       {practice.plan && <details className="flow-card chat-practice-original">
         <summary>查看原计划</summary>
         <ConversationPlanCard plan={practice.plan} />

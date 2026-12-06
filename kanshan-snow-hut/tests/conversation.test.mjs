@@ -429,3 +429,57 @@ test('starting a practice from a saved chat plan is idempotent and scoped to its
     assert.equal(reopened.getConversationPractice(cookie.split('=')[1], started.practice.id).feedback, feedback.feedback)
   } finally { reopened.close() }
 })
+
+test('practice feedback is reviewed, confirmed into a single private journal entry, and protected from stale edits', async t => {
+  const cookie = await sessionCookie()
+  const foreign = await sessionCookie()
+  const sessionId = cookie.split('=')[1]
+  const practiceRoutes = await import('../app/api/conversation/practice/route.ts')
+  const reviews = await import('../app/api/conversation/practice/review/route.ts')
+  const journal = await import('../app/api/journal/route.ts')
+  const conversationId = 'conv_practice_review'
+  const messageId = 'review-message'
+  routeStore.appendConversationTurn({ sessionId, previousMessageId: null, turn: {
+    conversationId, requestId: 'review-seed', startsConversation: true,
+    userMessage: { messageId: 'review-user', role: 'user', content: '我想复习。' },
+    assistantMessage: { messageId, role: 'assistant', content: '先试闭卷回忆。' },
+  } })
+  const make = (path, method, value, identity = cookie) => new Request('http://localhost/api/' + path, {
+    method, headers: { cookie: identity, 'Content-Type': 'application/json' },
+    body: value && JSON.stringify(value),
+  })
+  const requestPractice = (method, body) => make('conversation/practice', method, body)
+  const reviewRequest = (method, body, identity) => make('conversation/practice/review', method, body, identity)
+  const { practice } = await data(await practiceRoutes.POST(requestPractice('POST', {
+    conversationId, messageId, title: '闭卷复习', firstAction: '默写三个要点。',
+  })))
+  const { id } = practice
+  const model = t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { messages } = JSON.parse(options.body)
+    assert.match(messages[1].content, /只记住两个要点/)
+    assert.match(messages[1].content, /默写三个要点/)
+    return modelReply('{"analysis":"闭卷回忆找到了遗漏。","next":"补写遗漏的一个要点。"}')
+  })
+  assert.equal((await reviews.POST(reviewRequest('POST', { id }))).status, 409)
+  await data(await practiceRoutes.PATCH(requestPractice('PATCH', { id, feedback: '只记住两个要点。' })))
+  assert.equal((await reviews.POST(reviewRequest('POST', { id }, foreign))).status, 404)
+  const reviewed = await data(await reviews.POST(reviewRequest('POST', { id })))
+  assert.equal(reviewed.practice.review.next, '补写遗漏的一个要点。')
+  assert.deepEqual((await data(await reviews.POST(reviewRequest('POST', { id })))).practice.review, reviewed.practice.review)
+  assert.equal(model.mock.callCount(), 1)
+  assert.deepEqual((await data(await journal.GET(make('journal', 'GET')))).history, [])
+  const edits = { id, feedbackRevision: reviewed.practice.feedbackRevision, analysis: '已经找到没记住的部分。', next: '明天重写遗漏的要点。' }
+  assert.equal((await reviews.PUT(reviewRequest('PUT', edits, foreign))).status, 404)
+  const first = await data(await reviews.PUT(reviewRequest('PUT', edits)))
+  const duplicate = await data(await reviews.PUT(reviewRequest('PUT', edits)))
+  assert.deepEqual(first.entry, duplicate.entry)
+  const { history } = await data(await journal.GET(make('journal', 'GET')))
+  assert.equal(history.length, 1)
+  assert.equal(history[0].next, edits.next)
+  assert.equal(history[0].tried, '只记住两个要点。')
+  assert.equal(history[0].practiceId, id)
+  assert.deepEqual((await data(await journal.GET(make('journal', 'GET', null, foreign)))).history, [])
+  await data(await practiceRoutes.PATCH(requestPractice('PATCH', { id, feedback: '第二次三个都写对了。' })))
+  assert.equal((await reviews.PUT(reviewRequest('PUT', edits))).status, 409)
+  assert.equal((await data(await journal.GET(make('journal', 'GET')))).history[0].tried, '只记住两个要点。')
+})

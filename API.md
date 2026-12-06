@@ -79,6 +79,12 @@
 - `GET /api/conversation/practice` 返回当前用户的 `{ practices }`，传 `?id=<practiceId>` 读取单条。在 H5 中可从「双背包 → 我的实践」返回详情。
 - `PATCH /api/conversation/practice` 接收 `{ id, feedback }`，更新这次实践的记录并返回 `{ practice }`。实践包含首次行动、启动时间、原计划快照（新消息）和可更新的反馈。SQLite v6 新增聊天实践表。
 
+### 实践复盘和私人手帐
+
+- `POST /api/conversation/practice/review` 接收 `{ id }`。使用已保存的实践反馈生成 `practice.review = { analysis, next }`，返回 `{ practice }`。同一版反馈复用已生成草稿。若反馈在生成期间更新，返回 `409 PRACTICE_CHANGED`。
+- `PUT /api/conversation/practice/review` 接收 `{ id, feedbackRevision, analysis, next }`，将用户确认的文字和该版反馈保存进现有私人手帐，返回 `{ practice, entry }`。同一实践使用同一手帐 ID。手帐记录可通过现有 `GET /api/journal` 读取，新增 `practiceId` 和 `firstAction`。
+- SQLite v7 增加反馈版本和复盘草稿。历史反馈可直接复盘。更改反馈会清除待确认的草稿，已保存的手帐保留上次确认的内容，直到用户再次确认保存。
+
 ## 双方确认的目标契约
 
 ### 1. `POST /api/goal` — 确认共同目标

@@ -137,3 +137,21 @@ export async function saveChatPracticeFeedback(id, feedback) {
   const data = await request(practicePath, { method: 'PATCH', body: JSON.stringify({ id, feedback }) })
   return data.practice
 }
+
+export async function generateChatPracticeReview(id, signal) {
+  const data = await request(`${practicePath}/review`, {
+    method: 'POST', signal, body: JSON.stringify({ id }),
+  })
+  return data.practice
+}
+
+export async function saveChatPracticeJournal({ id, feedbackRevision, analysis, next }, signal) {
+  return request(`${practicePath}/review`, {
+    method: 'PUT', signal, body: JSON.stringify({ id, feedbackRevision, analysis, next }),
+  })
+}
+
+export async function listChatPracticeJournal(signal) {
+  const { history } = await request('/api/journal', { signal })
+  return history.filter(entry => entry.practiceId)
+}

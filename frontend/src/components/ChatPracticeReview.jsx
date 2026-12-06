@@ -1,0 +1,55 @@
+import { useEffect, useRef, useState } from 'react'
+import { generateChatPracticeReview, saveChatPracticeJournal } from '../services/conversation.js'
+
+export default function ChatPracticeReview({ practice, disabled, onJournalSaved }) {
+  const [draft, setDraft] = useState(practice.review)
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const pending = useRef(null)
+  useEffect(() => () => pending.current?.abort(), [])
+
+  async function submit(event) {
+    event.preventDefault()
+    if (disabled || pending.current) return
+    const controller = new AbortController()
+    pending.current = controller
+    setBusy(draft ? 'save' : 'review')
+    setError('')
+    try {
+      if (draft) {
+        const { entry } = await saveChatPracticeJournal({
+          id: practice.id, feedbackRevision: practice.feedbackRevision, ...draft,
+        }, controller.signal)
+        if (!controller.signal.aborted) onJournalSaved(entry)
+      } else {
+        const updated = await generateChatPracticeReview(practice.id, controller.signal)
+        if (!controller.signal.aborted) setDraft(updated.review)
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) setError(error.message)
+    } finally {
+      if (!controller.signal.aborted) setBusy('')
+      pending.current = null
+    }
+  }
+
+  return (
+    <form className="flow-card chat-practice-form" onSubmit={submit}>
+      <h2>这次复盘</h2>
+      {draft && <>
+        <label htmlFor="practice-analysis">这次发现</label>
+        <textarea id="practice-analysis" rows={3} maxLength={800} value={draft.analysis} disabled={Boolean(busy) || disabled}
+          onChange={event => setDraft({ ...draft, analysis: event.target.value })} />
+        <label htmlFor="practice-next">下次想试</label>
+        <textarea id="practice-next" rows={3} maxLength={400} value={draft.next} disabled={Boolean(busy) || disabled}
+          onChange={event => setDraft({ ...draft, next: event.target.value })} />
+      </>}
+      {disabled && <p>请先保存修改后的实践记录。</p>}
+      {error && <p role="alert">{error}</p>}
+      <button type="submit" className="btn"
+        disabled={disabled || Boolean(busy) || Boolean(draft && (!draft.analysis.trim() || !draft.next.trim()))}>
+        {busy === 'review' ? '看山正在复盘…' : busy === 'save' ? '正在保存…' : draft ? '保存到我的手帐' : '请看山复盘'}
+      </button>
+    </form>
+  )
+}
