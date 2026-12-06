@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { getChatPractice, listChatPractices, saveChatPracticeFeedback, startChatPractice } from '../services/conversation.js'
 import ConversationPlanCard from './ConversationPlanCard.jsx'
 import ChatPracticeReview from './ChatPracticeReview.jsx'
+import ChatPracticeKnowledge from './ChatPracticeKnowledge.jsx'
 
 export function ChatPracticeStart({ draft, onStarted }) {
   const [firstAction, setFirstAction] = useState(draft.firstAction)
@@ -101,6 +102,12 @@ export function ChatPracticeDetail({ id, initialPractice, onJournalSaved }) {
     return () => controller.abort()
   }, [id, initialPractice, attempt])
 
+  function updatePractice(updated) {
+    setPractice(current => current?.feedbackRevision > updated.feedbackRevision
+      ? { ...current, exploreId: updated.exploreId ?? current.exploreId }
+      : updated)
+  }
+
   async function submit(event) {
     event.preventDefault()
     if (busy || !feedback.trim()) return
@@ -108,7 +115,7 @@ export function ChatPracticeDetail({ id, initialPractice, onJournalSaved }) {
     setError('')
     try {
       const updated = await saveChatPracticeFeedback(id, feedback.trim())
-      setPractice(updated)
+      updatePractice(updated)
       setFeedback(updated.feedback)
       setSaved(true)
     } catch (error) {
@@ -144,6 +151,7 @@ export function ChatPracticeDetail({ id, initialPractice, onJournalSaved }) {
           {busy ? '正在保存…' : '保存记录'}
         </button>
       </form>
+      <ChatPracticeKnowledge practice={practice} onUpdate={updatePractice} />
       {practice.feedback && <ChatPracticeReview key={practice.feedbackRevision} practice={practice}
         disabled={busy || feedback.trim() !== practice.feedback} onJournalSaved={onJournalSaved} />}
       {practice.plan && <details className="flow-card chat-practice-original">

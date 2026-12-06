@@ -76,7 +76,8 @@ export type AgentMemoryChange = Pick<AgentMemory, 'type' | 'topic' | 'content'> 
 
 export type AgentSummary = Record<'goal' | 'discussed' | 'attempts' | 'feedback' | 'openQuestions' | 'nextSteps', string>
 
-export type PracticeReview = { analysis: string; next: string }
+export type PracticeSource = { id: string; title: string; url: string }
+export type PracticeReview = { analysis: string; next: string; sources?: PracticeSource[] }
 
 export type PracticeJournalEntry = PracticeReview & {
   practiceId: string
@@ -99,6 +100,8 @@ export type ConversationPractice = {
   feedbackAt: number | null
   feedbackRevision: number
   review: PracticeReview | null
+  exploreId: string | null
+  selectedCardIds: string[]
 }
 
 export type Store = {
@@ -133,6 +136,8 @@ export type Store = {
   }): ConversationPractice | null
   getConversationPractice(sessionId: string, id: string): ConversationPractice | null
   listConversationPractices(sessionId: string): ConversationPractice[]
+  startPracticeExploration(sessionId: string, id: string, topic: string): ConversationPractice | null
+  selectPracticeCards(sessionId: string, id: string, exploreId: string, ids: string[]): ConversationPractice | null
   saveConversationPracticeFeedback(sessionId: string, id: string, feedback: string): ConversationPractice | null
   saveConversationPracticeReview(sessionId: string, id: string, feedbackRevision: number, review: PracticeReview): ConversationPractice | null
   saveConversationPracticeJournal(sessionId: string, id: string, feedbackRevision: number, review: PracticeReview): {

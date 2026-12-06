@@ -12,6 +12,7 @@ import NotePanel from './components/NotePanel.jsx'
 import BackpackPanel from './components/BackpackPanel.jsx'
 import JournalPanel from './components/JournalPanel.jsx'
 import WindowPanel from './components/WindowPanel.jsx'
+import PracticeSources from './components/PracticeSources.jsx'
 import { ChatPracticeDetail, ChatPracticeList, ChatPracticeStart } from './components/ChatPractice.jsx'
 
 const ACTIVE_EXPLORE_KEY = 'kanshan-active-exploration-v1'
@@ -328,7 +329,7 @@ export default function App() {
       <div className="flow-content"><ChatPracticeDetail key={practiceId} id={practiceId} initialPractice={selectedPractice} onJournalSaved={openSavedPracticeJournal}/></div>
     </section>}
     {view === 'journal' && <section className="flow-page"><FlowHeader title="我的手帐" onBack={backToHome}/><div className="flow-content"><p className="flow-hint">仅自己可见</p>{practiceJournalError && <p className="flow-hint" role="status">实践手帐读取失败：{practiceJournalError}</p>}{journalEntries.length===0?<article className="flow-card"><h2>还没有保存的记录</h2><p>完成一次探索与反馈后，可以把下一步保存到手帐。</p><button className="btn" onClick={()=>{backToHome();open(Panel.EXPLORE)}}>开始一次探索</button></article>:journalEntries.map((entry,index)=><button className="flow-card flow-card-button" key={`${entry.time}-${index}`} onClick={()=>openJournal(entry)}><small>{entry.time ? new Date(entry.time).toLocaleDateString('zh-CN') : '已保存'}</small><h2>{entry.goal||'一次实践记录'}</h2><p>{entry.next}</p><span>查看记录　›</span></button>)}</div></section>}
-    {view === 'journal-detail' && selectedJournal && <section className="flow-page"><FlowHeader title="手帐详情" onBack={()=>setView('journal')}/><div className="flow-content"><article className="flow-card"><small>目标</small><h2>{selectedJournal.goal}</h2>{selectedJournal.firstAction && <p><b>这次先做</b><br/>{selectedJournal.firstAction}</p>}<p><b>我试过</b><br/>{selectedJournal.tried}</p><p><b>看山的分析</b><br/>{selectedJournal.analysis}</p><p><b>下一步</b><br/>{selectedJournal.next}</p><small>{selectedJournal.time}</small></article><p className="flow-hint">仅自己可见</p></div></section>}
+    {view === 'journal-detail' && selectedJournal && <section className="flow-page"><FlowHeader title="手帐详情" onBack={()=>setView('journal')}/><div className="flow-content"><article className="flow-card"><small>目标</small><h2>{selectedJournal.goal}</h2>{selectedJournal.firstAction && <p><b>这次先做</b><br/>{selectedJournal.firstAction}</p>}<p><b>我试过</b><br/>{selectedJournal.tried}</p><p><b>看山的分析</b><br/>{selectedJournal.analysis}</p><p><b>下一步</b><br/>{selectedJournal.next}</p><PracticeSources sources={selectedJournal.sources}/><small>{selectedJournal.time}</small></article><p className="flow-hint">仅自己可见</p></div></section>}
     {view === 'home' && <ConversationPanel open={state.panel === Panel.CHAT} onClose={close} onStartPractice={preparePractice} {...conversation}/>}
     {state.panel === Panel.EXPLORE && <ChatPanel onClose={close} onConfirm={startGoal} loading={stage === 'goal-loading'} exploring={stage === 'exploring'} goalDraft={goalDraft} onExplore={explore} error={error}/>}
     {state.panel === Panel.WINDOW && <WindowPanel onClose={close}/>}

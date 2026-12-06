@@ -483,3 +483,69 @@ test('practice feedback is reviewed, confirmed into a single private journal ent
   assert.equal((await reviews.PUT(reviewRequest('PUT', edits))).status, 409)
   assert.equal((await data(await journal.GET(make('journal', 'GET')))).history[0].tried, '只记住两个要点。')
 })
+
+test('practice exploration reuses the worker queue and persists only used knowledge card sources', async t => {
+  const cookie = await sessionCookie()
+  const other = await sessionCookie()
+  const sessionId = cookie.split('=')[1]
+  const practices = await import('../app/api/conversation/practice/route.ts')
+  const exploration = await import('../app/api/conversation/practice/explore/route.ts')
+  const reviews = await import('../app/api/conversation/practice/review/route.ts')
+  const journal = await import('../app/api/journal/route.ts')
+  const conversationId = 'conv_exploration_practice'
+  const messageId = 'exploration-practice-message'
+  routeStore.appendConversationTurn({ sessionId, previousMessageId: null, turn: {
+    conversationId, requestId: 'exploration-practice-seed', startsConversation: true,
+    userMessage: { messageId: 'exploration-practice-user', role: 'user', content: '想试试主动回忆。' },
+    assistantMessage: { messageId, role: 'assistant', content: '先闭卷写要点。' },
+  } })
+  const make = (path, method, value, identity = cookie) => new Request('http://localhost/api/' + path, {
+    method, headers: { cookie: identity, 'Content-Type': 'application/json' }, body: value && JSON.stringify(value),
+  })
+  const prefix = 'conversation/practice'
+  const { practice } = await data(await practices.POST(make(prefix, 'POST', {
+    conversationId, messageId, title: '主动回忆', firstAction: '默写三个要点。',
+  })))
+  const { id } = practice
+  await data(await practices.PATCH(make(prefix, 'PATCH', { id, feedback: '我只记住了两个要点。' })))
+  const explore = (method, body, identity) => make(prefix + '/explore', method, { id, ...body }, identity)
+  assert.equal((await exploration.POST(explore('POST', { topic: '主动回忆 复习' }, other))).status, 404)
+  const started = await data(await exploration.POST(explore('POST', { topic: '主动回忆 复习' })))
+  const repeated = await data(await exploration.POST(explore('POST', { topic: '主动回忆 复习' })))
+  assert.equal(repeated.practice.exploreId, started.practice.exploreId)
+  const exploreId = started.practice.exploreId
+  const queued = routeStore.getExploration(sessionId, exploreId)
+  assert.equal(queued.status, 'exploring')
+  assert.equal(queued.goal.question, '主动回忆 复习')
+  assert.doesNotMatch(JSON.stringify(queued.goal), /只记住|默写三个/)
+
+  const cards = [
+    { id: 'used', title: '主动回忆练习', summary: '先闭卷回忆，再核对遗漏。', condition: '有笔记', reason: '便于自检', sourceUrl: 'https://www.zhihu.com/question/42/answer/81', demo: false },
+    { id: 'unused', title: '间隔安排', summary: '间隔两天再复习。', condition: '', reason: '', sourceUrl: 'https://zhuanlan.zhihu.com/p/456', demo: false },
+  ]
+  const leased = routeStore.claimNext()
+  assert.equal(leased.id, exploreId)
+  assert.equal(routeStore.finishExploration({ id: exploreId, leaseToken: leased.leaseToken, cards, cardMode: 'model' }), true)
+  assert.equal((await exploration.PUT(explore('PUT', { exploreId, selectedCardIds: ['outside'] }))).status, 400)
+  const unrelated = routeStore.createExploration({ sessionId, goal: { question: '别的目标', intent: '独立探索' } }).record
+  assert.equal((await exploration.PUT(explore('PUT', { exploreId: unrelated.id, selectedCardIds: [] }))).status, 400)
+  const picked = await data(await exploration.PUT(explore('PUT', { exploreId, selectedCardIds: ['used', 'unused'] })))
+  assert.deepEqual(new Set(picked.practice.selectedCardIds), new Set(['used', 'unused']))
+
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { messages } = JSON.parse(options.body)
+    assert.match(messages[1].content, /核对遗漏/)
+    return modelReply('{"analysis":"回忆找出了一个遗漏。","next":"先复述，再用笔记核对。","usedCardIds":["used","outside"]}')
+  })
+  const review = await data(await reviews.POST(make(prefix + '/review', 'POST', { id })))
+  assert.deepEqual(review.practice.review.sources.map(source => source.url), [cards[0].sourceUrl])
+  const { entry } = await data(await reviews.PUT(make(prefix + '/review', 'PUT', {
+    id, feedbackRevision: review.practice.feedbackRevision, analysis: '已找到一个遗漏。', next: '用笔记核对。',
+    sources: [{ title: '伪造来源', url: 'https://www.zhihu.com/question/999' }],
+  })))
+  assert.deepEqual(entry.sources, review.practice.review.sources)
+  assert.deepEqual((await data(await journal.GET(make('journal', 'GET')))).history[0].sources, entry.sources)
+  const cleared = await data(await exploration.PUT(explore('PUT', { exploreId, selectedCardIds: [] })))
+  assert.equal(cleared.practice.review, null)
+  assert.notEqual(cleared.practice.feedbackRevision, review.practice.feedbackRevision)
+})

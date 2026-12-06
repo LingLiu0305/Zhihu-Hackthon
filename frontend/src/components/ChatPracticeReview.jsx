@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { generateChatPracticeReview, saveChatPracticeJournal } from '../services/conversation.js'
+import PracticeSources from './PracticeSources.jsx'
 
 export default function ChatPracticeReview({ practice, disabled, onJournalSaved }) {
   const [draft, setDraft] = useState(practice.review)
@@ -18,7 +19,7 @@ export default function ChatPracticeReview({ practice, disabled, onJournalSaved 
     try {
       if (draft) {
         const { entry } = await saveChatPracticeJournal({
-          id: practice.id, feedbackRevision: practice.feedbackRevision, ...draft,
+          id: practice.id, feedbackRevision: practice.feedbackRevision, analysis: draft.analysis, next: draft.next,
         }, controller.signal)
         if (!controller.signal.aborted) onJournalSaved(entry)
       } else {
@@ -43,6 +44,7 @@ export default function ChatPracticeReview({ practice, disabled, onJournalSaved 
         <label htmlFor="practice-next">下次想试</label>
         <textarea id="practice-next" rows={3} maxLength={400} value={draft.next} disabled={Boolean(busy) || disabled}
           onChange={event => setDraft({ ...draft, next: event.target.value })} />
+        <PracticeSources sources={draft.sources}/>
       </>}
       {disabled && <p>请先保存修改后的实践记录。</p>}
       {error && <p role="alert">{error}</p>}

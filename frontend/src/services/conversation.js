@@ -155,3 +155,17 @@ export async function listChatPracticeJournal(signal) {
   const { history } = await request('/api/journal', { signal })
   return history.filter(entry => entry.practiceId)
 }
+
+export async function startChatPracticeExploration(id, topic, signal) {
+  const data = await request(`${practicePath}/explore`, {
+    method: 'POST', signal, body: JSON.stringify({ id, topic }),
+  })
+  return data.practice
+}
+
+export async function selectChatPracticeCards(id, exploreId, selectedCardIds, signal) {
+  const data = await request(`${practicePath}/explore`, {
+    method: 'PUT', signal, body: JSON.stringify({ id, exploreId, selectedCardIds }),
+  })
+  return data.practice
+}

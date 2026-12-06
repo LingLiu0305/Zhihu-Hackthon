@@ -79,9 +79,16 @@
 - `GET /api/conversation/practice` 返回当前用户的 `{ practices }`，传 `?id=<practiceId>` 读取单条。在 H5 中可从「双背包 → 我的实践」返回详情。
 - `PATCH /api/conversation/practice` 接收 `{ id, feedback }`，更新这次实践的记录并返回 `{ practice }`。实践包含首次行动、启动时间、原计划快照（新消息）和可更新的反馈。SQLite v6 新增聊天实践表。
 
+### 为实践探索知乎经验
+
+- `POST /api/conversation/practice/explore` 接收 `{ id, topic }`，将用户确认的主题加入现有探索队列，并返回含 `exploreId` 的 `{ practice }`。进行中和已有知识卡的任务会复用，失败或空结果可以改主题重试。实践反馈不随这个搜索请求发送。
+- H5 通过现有 `GET /api/status?id=<exploreId>` 读取状态和知识卡。API 和 Worker 需使用同一 SQLite 文件。
+- `PUT /api/conversation/practice/explore` 接收 `{ id, exploreId, selectedCardIds }`，保存当前实践可用于复盘的最多三张真实卡。服务端核对匿名会话、实践、探索任务和卡片归属。选卡变化会使旧复盘失效。
+- SQLite v8 保存任务关联和选卡。复盘和手帐的 `sources` 只来自实际被引用的已选卡，保存为 `{ id, title, url }` 快照。普通未选卡复盘仍可生成。
+
 ### 实践复盘和私人手帐
 
-- `POST /api/conversation/practice/review` 接收 `{ id }`。使用已保存的实践反馈生成 `practice.review = { analysis, next }`，返回 `{ practice }`。同一版反馈复用已生成草稿。若反馈在生成期间更新，返回 `409 PRACTICE_CHANGED`。
+- `POST /api/conversation/practice/review` 接收 `{ id }`。使用已保存的实践反馈生成 `practice.review = { analysis, next }`，返回 `{ practice }`。同一版反馈及选卡复用已生成草稿。若反馈或选卡在生成期间更新，返回 `409 PRACTICE_CHANGED`。
 - `PUT /api/conversation/practice/review` 接收 `{ id, feedbackRevision, analysis, next }`，将用户确认的文字和该版反馈保存进现有私人手帐，返回 `{ practice, entry }`。同一实践使用同一手帐 ID。手帐记录可通过现有 `GET /api/journal` 读取，新增 `practiceId` 和 `firstAction`。
 - SQLite v7 增加反馈版本和复盘草稿。历史反馈可直接复盘。更改反馈会清除待确认的草稿，已保存的手帐保留上次确认的内容，直到用户再次确认保存。
 

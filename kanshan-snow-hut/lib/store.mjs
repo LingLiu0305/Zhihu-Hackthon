@@ -123,6 +123,12 @@ UPDATE conversation_practices SET feedback_revision = 1 WHERE feedback_at IS NOT
 PRAGMA user_version = 7;
 `
 
+const schemaV8 = `
+ALTER TABLE conversation_practices ADD COLUMN explore_id TEXT;
+ALTER TABLE conversation_practices ADD COLUMN selected_card_ids_json TEXT NOT NULL DEFAULT '[]';
+PRAGMA user_version = 8;
+`
+
 function decodeConversationPractice(row) {
   if (!row) return null
   return {
@@ -138,6 +144,8 @@ function decodeConversationPractice(row) {
     feedbackAt: row.feedback_at,
     feedbackRevision: row.feedback_revision,
     review: row.review_json ? JSON.parse(row.review_json) : null,
+    exploreId: row.explore_id,
+    selectedCardIds: JSON.parse(row.selected_card_ids_json),
   }
 }
 
@@ -202,6 +210,7 @@ export function createStore(databasePath = defaultDatabasePath()) {
     if (version < 5) db.exec(schemaV5)
     if (version < 6) db.exec(schemaV6)
     if (version < 7) db.exec(schemaV7)
+    if (version < 8) db.exec(schemaV8)
     db.exec('COMMIT')
   } catch (error) {
     try { db.exec('ROLLBACK') } catch {}
@@ -222,33 +231,41 @@ export function createStore(databasePath = defaultDatabasePath()) {
     FROM agent_summaries WHERE session_id = ? AND conversation_id = ?`)
   const getMemoryEpoch = sessionId => readMemoryEpoch.get(sessionId)?.epoch ?? 0
 
+  function writeTransaction(action) {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = action()
+      db.exec('COMMIT')
+      return result
+    } catch (error) {
+      try { db.exec('ROLLBACK') } catch {}
+      throw error
+    }
+  }
+
+  function enqueueExploration({ id = `exp_${randomUUID()}`, sessionId, requestId, goal, originalAnswerUrl = null, now = Date.now() }) {
+    if (requestId) {
+      const existing = findRequest.get(sessionId, requestId)
+      if (existing) {
+        const sameGoal = existing.goal_json === JSON.stringify(goal) && existing.original_answer_url === originalAnswerUrl
+        if (!sameGoal) throw attachCode(new Error('requestId 已用于不同目标。'), 'REQUEST_CONFLICT')
+        return { created: false, record: decodeExploration(existing) }
+      }
+    }
+    const active = db.prepare("SELECT COUNT(*) AS count FROM explorations WHERE session_id = ? AND status = 'exploring'").get(sessionId).count
+    if (active >= 3) throw attachCode(new Error('当前会话已有 3 个未完成的探索。'), 'RATE_LIMITED')
+    db.prepare(`INSERT INTO explorations
+      (id, session_id, request_id, goal_json, original_answer_url, status, cards_json, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, 'exploring', '{"user":[],"fox":[]}', ?, ?)`)
+      .run(id, sessionId, requestId ?? null, JSON.stringify(goal), originalAnswerUrl, now, now)
+    return { created: true, record: decodeExploration(findExploration.get(sessionId, id)) }
+  }
+
   return {
     path,
     close() { db.close() },
-    createExploration({ id = `exp_${randomUUID()}`, sessionId, requestId, goal, originalAnswerUrl = null, now = Date.now() }) {
-      db.exec('BEGIN IMMEDIATE')
-      try {
-        if (requestId) {
-          const existing = findRequest.get(sessionId, requestId)
-          if (existing) {
-            const sameGoal = existing.goal_json === JSON.stringify(goal) && existing.original_answer_url === originalAnswerUrl
-            if (!sameGoal) throw attachCode(new Error('requestId 已用于不同目标。'), 'REQUEST_CONFLICT')
-            db.exec('COMMIT')
-            return { created: false, record: decodeExploration(existing) }
-          }
-        }
-        const active = db.prepare("SELECT COUNT(*) AS count FROM explorations WHERE session_id = ? AND status = 'exploring'").get(sessionId).count
-        if (active >= 3) throw attachCode(new Error('当前会话已有 3 个未完成的探索。'), 'RATE_LIMITED')
-        db.prepare(`INSERT INTO explorations
-          (id, session_id, request_id, goal_json, original_answer_url, status, cards_json, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, 'exploring', '{"user":[],"fox":[]}', ?, ?)`)
-          .run(id, sessionId, requestId ?? null, JSON.stringify(goal), originalAnswerUrl, now, now)
-        db.exec('COMMIT')
-        return { created: true, record: decodeExploration(findExploration.get(sessionId, id)) }
-      } catch (error) {
-        try { db.exec('ROLLBACK') } catch {}
-        throw error
-      }
+    createExploration(input) {
+      return writeTransaction(() => enqueueExploration(input))
     },
     getExploration(sessionId, id) {
       return decodeExploration(findExploration.get(sessionId, id))
@@ -432,6 +449,46 @@ export function createStore(databasePath = defaultDatabasePath()) {
       return db.prepare('SELECT * FROM conversation_practices WHERE session_id = ? ORDER BY started_at DESC, id')
         .all(sessionId).map(decodeConversationPractice)
     },
+    startPracticeExploration(sessionId, id, topic) {
+      return writeTransaction(() => {
+        const practice = findConversationPractice.get(sessionId, id)
+        if (!practice) return null
+        const current = practice.explore_id && findExploration.get(sessionId, practice.explore_id)
+        if (current && (current.status === 'exploring' || (current.status === 'returned' && current.cards_found > 0))) {
+          return decodeConversationPractice(practice)
+        }
+        const { record } = enqueueExploration({
+          sessionId, goal: { question: topic, intent: '寻找适用于这项实践的方法和经验', originalAnswerUrl: null },
+        })
+        const updated = db.prepare('UPDATE conversation_practices SET explore_id = ? WHERE session_id = ? AND id = ? RETURNING *')
+          .get(record.id, sessionId, id)
+        return decodeConversationPractice(updated)
+      })
+    },
+    selectPracticeCards(sessionId, id, exploreId, ids) {
+      return writeTransaction(() => {
+        const practice = findConversationPractice.get(sessionId, id)
+        if (!practice) return null
+        const exploration = decodeExploration(findExploration.get(sessionId, exploreId))
+        if (practice.explore_id !== exploreId || !exploration) {
+          throw attachCode(new Error('这轮探索不属于当前实践。'), 'INVALID_EXPLORE_ID')
+        }
+        if (exploration.status !== 'returned') {
+          throw attachCode(new Error('等这轮探索返回后再选卡。'), 'EXPLORE_NOT_READY')
+        }
+        const selected = [...new Set(ids)].sort()
+        const available = new Set(exploration.cards.fox.filter(card => !card.demo && card.sourceUrl).map(card => card.id))
+        if (selected.some(id => !available.has(id))) {
+          throw attachCode(new Error('请选择这轮探索返回的知识卡。'), 'CARD_NOT_IN_EXPLORE')
+        }
+        const selection = JSON.stringify(selected)
+        if (practice.selected_card_ids_json === selection) return decodeConversationPractice(practice)
+        const updated = db.prepare(`UPDATE conversation_practices
+          SET selected_card_ids_json = ?, feedback_revision = feedback_revision + 1, review_json = NULL
+          WHERE session_id = ? AND id = ? RETURNING *`).get(selection, sessionId, id)
+        return decodeConversationPractice(updated)
+      })
+    },
     saveConversationPracticeFeedback(sessionId, id, feedback) {
       const updated = db.prepare(`UPDATE conversation_practices SET feedback = ?, feedback_at = ?,
           feedback_revision = feedback_revision + 1, review_json = NULL
@@ -453,22 +510,23 @@ export function createStore(databasePath = defaultDatabasePath()) {
           db.exec('COMMIT')
           return { practice, entry: null }
         }
+        const confirmedReview = { ...review, ...(practice.review.sources?.length ? { sources: practice.review.sources } : {}) }
         const entry = {
+          ...confirmedReview,
           practiceId: id,
           goal: practice.title,
           firstAction: practice.firstAction,
           tried: practice.feedback,
-          analysis: review.analysis,
-          next: review.next,
           time: new Date(practice.feedbackAt).toISOString(),
         }
-        db.prepare(`INSERT INTO journal_entries(session_id, entry_id, entry_json, created_at)
-          VALUES (?, ?, ?, ?) ON CONFLICT(session_id, entry_id) DO UPDATE SET entry_json = excluded.entry_json`)
-          .run(sessionId, id, JSON.stringify(entry), Date.now())
+        db.prepare(`INSERT INTO journal_entries(session_id, entry_id, explore_id, entry_json, created_at)
+          VALUES (?, ?, ?, ?, ?) ON CONFLICT(session_id, entry_id) DO UPDATE SET
+          explore_id = excluded.explore_id, entry_json = excluded.entry_json`)
+          .run(sessionId, id, confirmedReview.sources?.length ? practice.exploreId : null, JSON.stringify(entry), Date.now())
         db.prepare('UPDATE conversation_practices SET review_json = ? WHERE session_id = ? AND id = ?')
-          .run(JSON.stringify(review), sessionId, id)
+          .run(JSON.stringify(confirmedReview), sessionId, id)
         db.exec('COMMIT')
-        return { practice: { ...practice, review }, entry }
+        return { practice: { ...practice, review: confirmedReview }, entry }
       } catch (error) {
         try { db.exec('ROLLBACK') } catch {}
         throw error
