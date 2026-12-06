@@ -24,7 +24,7 @@ const titles = {
   home: '看山雪屋', history: '聊天历史', chat: '和看山聊着', zhihu: '知乎内容', source: '来自知乎的内容', plan: '实践草案',
   bag: '双背包', experience: '知乎经验', practice: '我的实践', record: '记下这次的真实情况',
   follow: '和看山聊着', adjust: '调整这次实践', review: '轻量复盘', done: '我的实践',
-  'agent-start': '开始实践', 'agent-practice': '和看山复盘', 'agent-entry': '私人实践手帐',
+  'agent-start': '开始实践', 'agent-practice': '这次实践', 'agent-entry': '私人实践手帐',
   journal: '我的手帐', entry: '阅读后的这份手帐', share: '公开经验帖预览',
 }
 const bagTabs = ['我的背包', '看山的背包']
@@ -37,7 +37,14 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
   const practiceLocked = remotePractices.saving || Boolean(remotePractices.retry)
   const notebook = PRACTICES_USE_MOCK ? localNotebook : { ...localNotebook, practices: remotePractices.items }
   const [savedExperiences, saveExperiences] = useStoredState('snowhouse-1205-experiences-' + (USE_MOCK ? 'demo' : 'live'), [])
-  const [pages, setPages] = useState([homePage])
+  const [openNewChat] = useState(() => new URLSearchParams(window.location.search).get('chat') === 'new')
+  const [pages, setPages] = useState(() => openNewChat ? [homePage, { name: 'chat', key: 'new-chat', focus: true }] : [homePage])
+  useEffect(() => {
+    if (!openNewChat) return
+    const url = new URL(window.location.href)
+    url.searchParams.delete('chat')
+    window.history.replaceState(window.history.state, '', url)
+  }, [openNewChat])
   const [sheet, setSheet] = useState(null)
   const [bag, setBag] = useState(bagTabs[0])
   const [myTab, setMyTab] = useState('我的问题')
@@ -82,9 +89,10 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
   const plan = item ? { ...item, ...item.planDraft } : notebook.drafts.import
   const scopedChat = name === 'chat' && Boolean(item)
   const demoChat = scopedChat && USE_MOCK && !item?.agentLinked
-  const remoteConversation = useMainConversation()
+  const remoteConversation = useMainConversation(openNewChat)
   const remoteStatus = remoteConversation.state.conversationStatus
   const remotePending = remoteStatus.pendingMessage
+  const previousConversationId = Object.keys(remoteConversation.state.sessions).findLast(id => id.startsWith('conv_'))
   const normalThread = {
     messages: remoteConversation.state.conversation.messages,
     conversationId: remoteConversation.state.conversation.conversationId,
@@ -95,6 +103,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     ready: remoteStatus.status === 'ready' || remoteStatus.status === 'send_error',
     error: remoteStatus.error,
     pending: remotePending,
+    partial: remoteStatus.partial,
     sending: ['sending', 'confirming', 'loading'].includes(remoteStatus.status),
     loading: ['loading', 'confirming'].includes(remoteStatus.status),
     status: remoteStatus.status,
@@ -184,7 +193,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
       const view = body.current
       if (view.scrollHeight - view.scrollTop - view.clientHeight < 220) view.scrollTop = view.scrollHeight
     }
-  }, [thread.messages.length, name, page.anchor, page.key])
+  }, [thread.messages.length, thread.partial, name, page.anchor, page.key])
 
   async function startPlan(message) {
     const { conversationId } = thread
@@ -505,7 +514,8 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
         </div>}
         {thread.pending && !thread.messages.some(message => message.messageId === thread.pending.optimisticId) &&
           <p className="wf-bubble from-user">{thread.pending.displayContent || thread.pending.content}</p>}
-        {thread.sending && !thread.loading && <p role="status">看山正在回复…</p>}
+        {thread.partial && <article className="wf-bubble" aria-busy="true">{thread.partial}</article>}
+        {thread.sending && !thread.loading && !thread.partial && <p role="status">看山正在回复…</p>}
         {thread.status === 'confirming' && <p role="status">正在确认上一条消息…</p>}
         {thread.error && <p role="alert">{thread.error} <Button onClick={() => {
           if (thread.missing || thread.errorCode === 'REQUEST_CONFLICT') thread.startNew()
@@ -642,12 +652,10 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
       }}/>
       break
     case 'agent-practice':
-      contents = <>
-        <Button onClick={() => { remotePractices.reload(); go('practice', { id }) }}>在我的实践里打开</Button>
-        <ChatPracticeDetail key={id} id={id} initialPractice={page.initialPractice} focusReview={page.focusReview}
+      contents = <ChatPracticeDetail key={id} id={id} initialPractice={page.initialPractice} focusReview={page.focusReview}
           prepareReview={page.prepareReview} finishReview={page.finishReview}
+          onOpenPractice={() => { remotePractices.reload(); go('practice', { id }) }}
           onJournalSaved={entry => { remotePractices.reload(); go('agent-entry', { entry }) }}/>
-      </>
       break
     case 'agent-entry':
       if (page.entry) {
@@ -798,6 +806,15 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     <Button onClick={() => { setSheet(null); legacy('chat') }}>演示看山采风</Button>
   </> })
   const chatMenu = () => setSheet({ title: '这次交流', extra: <>
+    {!scopedChat && <Button disabled={normalThread.sending} onClick={() => {
+      setSheet(null)
+      normalThread.startNew(true)
+      if (body.current) body.current.scrollTop = 0
+    }}>开始新对话</Button>}
+    {!scopedChat && previousConversationId && !normalThread.conversationId && !normalThread.pending && !normalThread.sending && <Button onClick={() => {
+        setSheet(null)
+        remoteConversation.openConversation(true, previousConversationId)
+    }}>继续上一段对话</Button>}
     {canSaveQuestion && <Button onClick={() => {
       setSheet(null)
       setCandidate(questionText)

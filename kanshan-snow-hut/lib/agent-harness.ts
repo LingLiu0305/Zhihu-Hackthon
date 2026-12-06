@@ -70,9 +70,23 @@ function expressesWillingness(quote: string) {
     || /^[0-9一二两三四五六七八九十半百]+\s*(?:分钟|小时|页|道|公里|米|次|天|秒|组|段)(?:以内|以下)[。！!]?$/u.test(quote);
 }
 
+const shortAdjustment = /^(?:(?:我觉得|我选|先试|就选|那就)\s*)?(?:(?:每天|每周|每次)\s*)?[\d零一二两三四五六七八九十半百]+\s*(?:个\s*)?(?:分钟|小时|页|道|公里|米|次|天|秒|组|段)(?:左右|以内|以下)?(?:就好|就行|就够|也行|吧|可以|好了)?[。！!]*$/u;
+
+function answersAdjustmentQuestion(latest: string, previousReply?: string) {
+  if (!shortAdjustment.test(latest.normalize("NFKC"))) return false;
+  const questions = previousReply?.normalize("NFKC").match(/[^。！!?\n]+\?/gu);
+  const question = questions?.at(-1);
+  if (!question) return false;
+  const asksForAmount = /(?:多少|多大|多长|多久|哪(?:一)?个|哪种|还是|几(?:个|分钟|小时|页|道|公里|米|次|天|秒|组|段))/u.test(question)
+    && /(?:接受|愿意|想先|先试|容易|从.+开始|能做到)/u.test(question);
+  const checksSuggestedAmount = /(?:幅度|先试|先从).*(?:怎么样|如何|可以吗|行吗|合适吗|可行吗)/u.test(question);
+  return asksForAmount || checksSuggestedAmount;
+}
+
 export function decideTurn(input: {
   state: HarnessState; content: string; userMessageId: string; versionId: string;
   action: Action; suggestedFacts: { kind: Fact; quote: string }[]; plan?: ConversationPlan; currentPlan?: ConversationPlan;
+  previousReply?: string;
 }) {
   const { state, action, content, userMessageId, versionId } = input;
   const policy = turnPolicy(state, content);
@@ -82,6 +96,10 @@ export function decideTurn(input: {
     if (quote.length < 2 || quote.length > 180 || !latest.includes(quote)) continue;
     if (kind === "firstStep" && !expressesWillingness(quote)) continue;
     facts[kind] = { quote, messageId: userMessageId };
+  }
+  if (state.phase === "DISCOVERY" && policy.mode === "chat" && facts.goal && facts.constraint
+    && answersAdjustmentQuestion(latest, input.previousReply)) {
+    facts.firstStep = { quote: latest, messageId: userMessageId };
   }
   const next = { ...state, revision: state.revision + 1, facts };
   if (policy.mode === "decline") return { state: { ...next, phase: "DISCOVERY" as const, deferredFirstStep: facts.firstStep?.quote, version: null, confirmedVersionId: null, exploration: undefined }, actual: "reply", blocked: action === "reply" ? null : "USER_DECLINED" };

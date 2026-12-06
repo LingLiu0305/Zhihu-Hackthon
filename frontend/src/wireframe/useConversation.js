@@ -114,7 +114,12 @@ export default function useConversation(enabled, mode = USE_MOCK ? 'demo' : 'liv
             userMessage: { messageId: pending.requestId, requestId: pending.requestId, role: 'user', content: pending.content, createdAt: new Date().toISOString() },
             assistantMessage: { messageId: pending.requestId + '-reply', role: 'assistant', content: localReply(pending.content), createdAt: new Date().toISOString() },
           }
-        : await postConversation({ requestId: pending.requestId, content: pending.content, conversationId: pending.conversationId, signal: requestController.signal })
+        : await postConversation({ requestId: pending.requestId, content: pending.content, conversationId: pending.conversationId, signal: requestController.signal,
+            onPreview: confirming ? undefined : text => {
+              if (gen === generation.current && !requestController.signal.aborted) {
+                setStatus({ slot, status: 'sending', error: '', errorCode: null, partial: text })
+              }
+            } })
       applySuccess(pending, result, gen)
     } catch (failure) {
       await saveFailure(pending, failure, gen, requestController)
@@ -179,7 +184,10 @@ export default function useConversation(enabled, mode = USE_MOCK ? 'demo' : 'liv
     }
     const gen = generation.current
     const requestController = new AbortController()
-    update(previous => ({ ...previous, pending }))
+    update(previous => {
+      const clear = !existing && !explicitText && previous.input === snapshot && previous.revision === thread.revision
+      return { ...previous, pending, ...(clear ? { input: '', revision: (previous.revision || 0) + 1 } : {}) }
+    })
     await sendPending(pending, gen, requestController, false)
   }, [ready, thread.input, thread.pending, thread.id, thread.revision, update, sendPending])
 
@@ -198,6 +206,7 @@ export default function useConversation(enabled, mode = USE_MOCK ? 'demo' : 'liv
   return {
     conversationId: thread.id,
     ...thread, ready, error: current.error, errorCode: current.errorCode,
+    partial: current.partial,
     loading: current.status === 'loading' || current.status === 'confirming',
     sending: current.status === 'sending' || current.status === 'confirming',
     missing: current.errorCode === 'CONVERSATION_NOT_FOUND',

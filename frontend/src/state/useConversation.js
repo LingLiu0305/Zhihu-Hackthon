@@ -104,19 +104,23 @@ export function conversationReducer(state, action) {
     }
     case 'restore-failure': return { ...state, conversationStatus: { ...state.conversationStatus, status: 'restore_error', error: action.error, errorCode: action.code || null } }
     case 'new-chat': {
+      const draft = action.empty ? '' : state.conversation.draft || state.conversationStatus.pendingMessage?.content || ''
       const sessions = {
         ...state.sessions,
         [key]: { ...state.sessions[key], draft: state.conversation.draft, draftRevision: state.conversation.draftRevision, readScrollTop: state.conversation.readScrollTop, pending: state.conversationStatus.pendingMessage || state.sessions[key]?.pending || null },
-        [NEW_SESSION]: { draft: state.conversation.draft, draftRevision: state.conversation.draftRevision, readScrollTop: 0, pending: null },
+        [NEW_SESSION]: { draft, draftRevision: state.conversation.draftRevision, readScrollTop: 0, pending: null },
       }
       const next = sessions[NEW_SESSION]
       return {
         ...state,
         conversation: { conversationId: null, harness: null, messages: [], draft: next.draft, draftRevision: next.draftRevision, readScrollTop: next.readScrollTop },
         sessions,
-        conversationStatus: { status: 'idle', error: null, errorCode: null, pendingMessage: null },
+        conversationStatus: { status: action.empty ? 'ready' : 'idle', error: null, errorCode: null, pendingMessage: null },
       }
     }
+    case 'send-preview':
+      return state.conversationStatus.pendingMessage?.requestId === action.requestId
+        ? { ...state, conversationStatus: { ...state.conversationStatus, partial: action.text } } : state
     case 'send-start': {
       const withoutPreviousPending = action.replaceMessageId
         ? state.conversation.messages.filter(message => message.messageId !== action.replaceMessageId)
@@ -124,10 +128,14 @@ export function conversationReducer(state, action) {
       const messages = action.optimistic && !withoutPreviousPending.some(message => message.messageId === action.optimistic.messageId)
         ? [...withoutPreviousPending, action.optimistic]
         : withoutPreviousPending
+      const clear = action.pending?.draftRevision === state.conversation.draftRevision &&
+        action.pending?.draftSnapshot === state.conversation.draft && Boolean(state.conversation.draft)
+      const draft = clear ? '' : state.conversation.draft
+      const draftRevision = state.conversation.draftRevision + Number(clear)
       return {
         ...state,
-        conversation: { ...state.conversation, messages },
-        sessions: remember(state.sessions, key === NEW_SESSION ? null : key, state.conversation.draft, state.conversation.readScrollTop, state.conversation.draftRevision, action.pending),
+        conversation: { ...state.conversation, messages, draft, draftRevision },
+        sessions: remember(state.sessions, key === NEW_SESSION ? null : key, draft, state.conversation.readScrollTop, draftRevision, action.pending),
         conversationStatus: { status: 'sending', error: null, errorCode: null, pendingMessage: action.pending },
       }
     }
@@ -158,8 +166,9 @@ export function conversationReducer(state, action) {
   }
 }
 
-export function useConversation() {
-  const [state, dispatch] = useReducer(conversationReducer, initialConversationState)
+export function useConversation(startFresh = false) {
+  const [state, dispatch] = useReducer(conversationReducer, initialConversationState,
+    initial => startFresh ? conversationReducer(initial, { type: 'new-chat', empty: true }) : initial)
   const generation = useRef(0)
   const controller = useRef(null)
   const restorePromise = useRef(false)
@@ -179,11 +188,11 @@ export function useConversation() {
   const setDraft = useCallback(value => dispatch({ type: 'draft', value }), [])
   const setReadScrollTop = useCallback(value => dispatch({ type: 'scroll', value }), [])
 
-  const openConversation = useCallback(async (force = false) => {
+  const openConversation = useCallback(async (force = false, targetId = state.conversation.conversationId) => {
     if (restorePromise.current || (!force && ['ready', 'sending', 'confirming'].includes(state.conversationStatus.status))) return
     restorePromise.current = true
     const requestGeneration = generation.current
-    const conversationId = state.conversation.conversationId
+    const conversationId = targetId
     const requestController = new AbortController()
     controller.current?.abort()
     controller.current = requestController
@@ -192,7 +201,8 @@ export function useConversation() {
       const data = await getConversation(conversationId, { signal: requestController.signal })
       if (requestGeneration !== generation.current) return
       const sessionKey = conversationId || NEW_SESSION
-      const pending = state.sessions[sessionKey]?.pending || state.conversationStatus.pendingMessage
+      const pending = state.sessions[sessionKey]?.pending ||
+        (conversationId === state.conversation.conversationId ? state.conversationStatus.pendingMessage : null)
       dispatch({ type: 'restore-success', conversationId: data.conversationId, messages: data.messages, harness: data.harness })
       if (!pending) return
       await sendRequest(pending, requestGeneration, requestController, true)
@@ -213,7 +223,12 @@ export function useConversation() {
       messageId: pending.optimisticId, role: 'user', content: pending.content, createdAt: new Date().toISOString(), pending: true,
     } })
     try {
-      const response = await postConversation({ requestId: pending.requestId, content: pending.content, conversationId: pending.conversationId, signal: requestController.signal })
+      const response = await postConversation({ requestId: pending.requestId, content: pending.content, conversationId: pending.conversationId, signal: requestController.signal,
+        onPreview: confirming ? undefined : text => {
+          if (requestGeneration === generation.current && !requestController.signal.aborted) {
+            dispatch({ type: 'send-preview', requestId: pending.requestId, text })
+          }
+        } })
       if (requestGeneration !== generation.current) return
       dispatch({
         type: 'send-success', conversationId: response.conversationId, harness: response.harness,
@@ -241,13 +256,13 @@ export function useConversation() {
     }
   }, [])
 
-  const newConversation = useCallback(() => {
+  const newConversation = useCallback((empty = false) => {
     generation.current += 1
     controller.current?.abort()
     controller.current = null
     restorePromise.current = false
     sending.current = false
-    dispatch({ type: 'new-chat' })
+    dispatch({ type: 'new-chat', empty })
   }, [])
 
   const send = useCallback(async (content, retry = false) => {
