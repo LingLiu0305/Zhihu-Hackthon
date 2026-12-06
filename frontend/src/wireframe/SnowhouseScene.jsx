@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import AnimationPreview from './AnimationPreview.jsx'
-import { animationAssets } from '../animationAssets.js'
+import { animationAssets, animationPlacement } from '../animationAssets.js'
 import { highfiAssets } from '../highfiAssets.js'
 
 const assetRoot = '/assets/main-menu-v1/'
@@ -21,12 +21,17 @@ function localRect([left, top, width, height], [parentLeft, parentTop]) {
   return { left: left - parentLeft, top: top - parentTop, width, height }
 }
 
-const foxBounds = [277, 1010, 264, 382]
+const foxBounds = [200, 1072, 414, 460]
 
 export default function SnowhouseScene({ away, unread, noteStatus, onOpen, onCare }) {
-  const [previewEnabled, setPreviewEnabled] = useState(false)
   const [playing, setPlaying] = useState(null)
-  const play = id => setPlaying({ id, token: performance.now() })
+  const nextAnimation = useRef(0)
+  const animationOrder = ['greeting', 'idle', 'tired']
+  const playNext = () => {
+    const id = animationOrder[nextAnimation.current % animationOrder.length]
+    nextAnimation.current += 1
+    setPlaying({ id, token: performance.now() })
+  }
   useEffect(() => { if (away) setPlaying(null) }, [away])
   const scene = useRef(null)
   const artboard = useRef(null)
@@ -50,34 +55,27 @@ export default function SnowhouseScene({ away, unread, noteStatus, onOpen, onCar
 
   return <div className="wf-scene" ref={scene}>
     <div className="wf-scene-artboard" ref={artboard} style={{ width: canvas.width, height: canvas.height }}>
-      <img className="wf-scene-background" src={highfiAssets.scene} alt="" draggable="false"/>
+      <img className="wf-scene-background" src={highfiAssets.homeScene} alt="" draggable="false"/>
       {objects.map(({ id, label, bounds, art, badge }) => {
         const open = onOpen[id]
         const Element = open ? 'button' : 'div'
-        return <Element key={id} className="wf-scene-entry" style={rect(bounds)}
+        return <Element key={id} className={`wf-scene-entry${id === 'backpack' ? ' wf-scene-entry-backpack' : ''}`} style={rect(bounds)}
           {...(open ? { 'aria-label': id === 'backpack' && unread ? label + '，' + unread + '条未读' : label, onClick: open } : {})}>
-          <img src={highfiAssets[id]} alt={open ? '' : label} draggable="false" style={localRect(art, bounds)}/>
+          <img src={id === 'backpack' ? highfiAssets.homeBackpack : highfiAssets[id]} alt={open ? '' : label} draggable="false" style={localRect(art, bounds)}/>
           <img src={assetRoot + '02_ui/' + id + '_label.png'} alt="" draggable="false" style={localRect(badge, bounds)}/>
           {id === 'backpack' && unread > 0 && <span className="wf-scene-unread" aria-hidden="true">{unread}</span>}
         </Element>
       })}
       {!away && <button className="wf-scene-fox"
-        style={rect(foxBounds)} type="button" onClick={onOpen.chat} aria-label="和看山聊天">
-        <img style={{ visibility: previewEnabled && playing ? 'hidden' : undefined }} src={highfiAssets.standing} alt="" draggable="false"/>
-      </button>}
-      {!away && previewEnabled && playing && <AnimationPreview key={playing.token} command={playing}
+        style={rect(foxBounds)} type="button" onClick={playNext} aria-label="看山，点击依次播放打招呼、晃悠跳、累到了"/>}
+      {!away && !playing && <div className="wf-animation-layer"
+        style={{ left: animationPlacement.left, top: animationPlacement.top, width: animationPlacement.size, height: animationPlacement.size }}>
+        <img src={animationAssets.idle.still} alt="" draggable="false"/>
+      </div>}
+      {!away && playing && <AnimationPreview key={playing.token} command={playing}
         onDone={token => setPlaying(previous => previous?.token === token ? null : previous)}/>}
     </div>
     <div className="wf-scene-note" role="status"><strong>{noteStatus.title}</strong><p>{noteStatus.text}</p></div>
-    <details className="wf-animation-controls">
-      <summary>动画预览</summary>
-      <label><input type="checkbox" checked={previewEnabled} onChange={event => { setPreviewEnabled(event.target.checked); setPlaying(null) }}/>
-        启用站姿素材预览</label>
-      <small>站姿与单次动画预览；减少动态时只显示首帧。</small>
-      {Object.entries(animationAssets).map(([id, asset]) => <button key={id} disabled={!previewEnabled || away} onClick={() => play(id)}>{asset.label} · 播放一次</button>)}
-      <button disabled={!playing} onClick={() => setPlaying(null)}>停止并恢复站姿</button>
-      <small role="status">{playing ? animationAssets[playing.id].label + '：加载后播放一次' : '静态站姿'}{away ? ' · 角色外出，暂不可播放' : ''}</small>
-    </details>
     {onCare && <div className="wf-scene-care"><p>最近还顺利吗？如果累了，我们可以一起调整。</p>
       <button onClick={onCare}>聊聊这次实践</button></div>}
   </div>

@@ -45,7 +45,7 @@ export function Sheet({ title, close, children }) {
   </dialog>
 }
 
-export function Composer({ value, write, send, disabled, open, autoFocus }) {
+export function Composer({ value, write, send, disabled, open, autoFocus, onVoice }) {
   return <form className="wf-composer" onSubmit={event => { event.preventDefault(); send() }}>
     <textarea rows={1} autoFocus={autoFocus} onFocus={open} aria-label="聊天消息" placeholder="说说你现在想到的…" maxLength={2000}
       value={value} onChange={event => write(event.target.value)} onKeyDown={event => {
@@ -54,6 +54,9 @@ export function Composer({ value, write, send, disabled, open, autoFocus }) {
           if (!disabled) send()
         }
       }}/>
+    {onVoice && <button type="button" className="wf-voice-button" aria-label="语音输入" onClick={onVoice}>
+      <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"/></svg>
+    </button>}
     <button className="wf-send" disabled={disabled} type="submit">发送</button>
   </form>
 }

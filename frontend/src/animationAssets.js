@@ -6,6 +6,5 @@ export const animationAssets = Object.freeze({
   idle: { label: '晃悠跳', src: `${root}/idle.webp`, still: `${root}/idle-first.png`, durationMs: 4020 },
   tired: { label: '累到了', src: `${root}/tired.webp`, still: `${root}/tired-first.png`, durationMs: 4020 },
 })
-// 640² source: visible standing figure starts at x139, y112 and rests at y631.
-// One uniform scale aligns that foot baseline with the existing seated layer.
-export const animationPlacement = Object.freeze({ left: 164, top: 918, size: 480, footY: 631 })
+// The 640² animation aligns its visible feet with the enlarged home fox.
+export const animationPlacement = Object.freeze({ left: 152, top: 999, size: 538, footY: 631 })

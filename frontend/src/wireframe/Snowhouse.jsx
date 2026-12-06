@@ -14,6 +14,7 @@ import { adoptAdjustment, appendRecord, careIntervalMs, createPractice, emptyNot
 import usePractices, { PRACTICES_USE_MOCK } from './usePractices.js'
 import { newId } from './id.js'
 import SnowhouseScene from './SnowhouseScene.jsx'
+import { initialWindowPost, SnowWindowEditor, SnowWindowPublic } from './SnowWindowFlow.jsx'
 import { highfiAssets } from '../highfiAssets.js'
 import './snowhouse.css'
 
@@ -25,6 +26,7 @@ const titles = {
   follow: '和看山聊着', adjust: '调整这次实践', review: '轻量复盘', done: '我的实践',
   'agent-start': '开始实践', 'agent-practice': '和看山复盘', 'agent-entry': '私人实践手帐',
   journal: '我的手帐', entry: '阅读后的这份手帐', share: '公开经验帖预览',
+  window: '雪窗 · 分享经验', 'window-public': '阅读后的这份手帐',
 }
 const bagTabs = ['我的背包', '看山的背包']
 const homePage = { name: 'home', key: 'home' }
@@ -33,6 +35,7 @@ const localPracticeFields = ['planDraft', 'recordDraft', 'followDraft', 'followR
 export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrievalError, retryRetrieval, exploreId, retrievalNote }) {
   const remotePractices = usePractices()
   const [localNotebook, save, storageError] = useStoredState('snowhouse-1205-practice-demo', emptyNotebook)
+  const [windowPost, saveWindowPost, windowStorageError] = useStoredState('snowhouse-window-share-v1', initialWindowPost)
   const practiceLocked = remotePractices.saving || Boolean(remotePractices.retry)
   const notebook = PRACTICES_USE_MOCK ? localNotebook : { ...localNotebook, practices: remotePractices.items }
   const [savedExperiences, saveExperiences] = useStoredState('snowhouse-1205-experiences-' + (USE_MOCK ? 'demo' : 'live'), [])
@@ -58,6 +61,13 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
   const [recordSaved, setRecordSaved] = useState(false)
   const [includeContext, setIncludeContext] = useState(false)
   const [candidate, setCandidate] = useState('')
+  const [voiceOpen, setVoiceOpen] = useState(false)
+  const [voiceText, setVoiceText] = useState('')
+  const [voiceStatus, setVoiceStatus] = useState('正在听你说，请说话…')
+  const voiceRecognition = useRef(null)
+  const voiceTranscript = useRef('')
+  const voiceWrite = useRef(null)
+  useEffect(() => () => voiceRecognition.current?.abort(), [])
   const body = useRef(null)
   const pageRoot = useRef(null)
   const focusPositions = useRef({})
@@ -152,6 +162,8 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     const previous = focusPositions.current[page.key]
     const restored = previous?.element?.isConnected ? previous.element : previous && [...pageRoot.current.querySelectorAll('button,input,textarea,a')]
       .find(element => previous.label ? element.getAttribute('aria-label') === previous.label : element.textContent === previous.text)
+    // The home composer opens chat on focus. Restoring focus after Back would open it again.
+    if (name === 'home' && restored?.matches?.('.wf-composer textarea')) return
     if (restored) restored.focus({ preventScroll: true })
     else if (pages.length > 1) pageRoot.current?.querySelector('.wf-nav')?.focus({ preventScroll: true })
   }, [page.key])
@@ -253,7 +265,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     }
   }
   function leave() {
-    if (practiceLocked) return
+    if (practiceLocked && name !== 'chat') return
     if (name === 'record' && item?.recordDraft.trim()) {
       setSheet({
         title: '离开这条未保存的记录？', text: '可以保留草稿，稍后继续。',
@@ -375,6 +387,45 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     if (fox === 'exploring') setCompanionHome(true)
     thread.send(scopedChat && includeContext ? context : '')
   }
+  function startVoice() {
+    voiceWrite.current = thread.write
+    voiceTranscript.current = ''
+    setVoiceText('')
+    setVoiceStatus('正在听你说，请说话…')
+    setVoiceOpen(true)
+    if (name === 'home') chat()
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition
+    if (!Recognition) { setVoiceStatus('当前浏览器不支持语音转写，请关闭后用文字输入。'); return }
+    const recognition = new Recognition()
+    recognition.lang = 'zh-CN'
+    recognition.continuous = true
+    recognition.interimResults = true
+    recognition.onresult = event => {
+      const text = Array.from(event.results).map(result => result[0]?.transcript || '').join('')
+      voiceTranscript.current = text
+      setVoiceText(text)
+    }
+    recognition.onerror = event => setVoiceStatus(event.error === 'not-allowed'
+      ? '麦克风权限未开启，请允许后重试。' : '语音转写暂不可用，请改用文字输入。')
+    recognition.onend = () => { if (!voiceTranscript.current) setVoiceStatus(previous => previous.startsWith('正在') ? '录音已停止，没有识别到文字。' : previous) }
+    voiceRecognition.current = recognition
+    try { recognition.start() } catch { setVoiceStatus('无法启动语音转写，请改用文字输入。') }
+  }
+  function cancelVoice() {
+    voiceRecognition.current?.abort()
+    voiceRecognition.current = null
+    voiceTranscript.current = ''
+    setVoiceOpen(false)
+  }
+  function finishVoice() {
+    voiceRecognition.current?.stop()
+    voiceRecognition.current = null
+    const text = voiceTranscript.current.trim()
+    if (text) voiceWrite.current?.([thread.input, text].filter(Boolean).join(' '))
+    else setToast('没有识别到文字，可在聊天页手动输入。')
+    voiceTranscript.current = ''
+    setVoiceOpen(false)
+  }
   useEffect(() => {
     if (name !== 'chat' || !sendFromHome.current) return
     if (!thread.ready && !thread.error) return
@@ -383,6 +434,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
   }, [name, thread.ready, thread.error])
 
   const composer = <Composer key={name} value={thread.input} write={thread.write}
+    onVoice={!thread.sending && !thread.pending ? startVoice : undefined}
     open={name === 'home' ? () => chat({ focus: true }) : undefined} autoFocus={page.focus}
     disabled={name === 'home'
       ? thread.sending || (!thread.input.trim() && !thread.pending)
@@ -403,7 +455,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
       contents = <SnowhouseScene away={away} unread={unread.length} noteStatus={noteStatus}
         onCare={!away && active ? () => go('follow', { id: active.id }) : undefined}
         onOpen={{
-          chat: () => chat(),
+          window: () => go('window'),
           memo: () => go('notice'),
           backpack: () => go('bags'),
           journal: () => go('journal'),
@@ -418,7 +470,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
       break
     case 'bags':
       contents = <><Card><img className="wf-bags-image" src={highfiAssets.backpack} alt=""/><h2>我的背包</h2><p>我的问题与实践</p><Button primary onClick={() => enterBag(bagTabs[0])}>打开我的背包</Button></Card>
-        <Card><img className="wf-bags-image" src={highfiAssets.backpack} alt=""/><h2>看山的背包</h2><p>带回的知乎经验{unread.length ? ' · ' + unread.length + ' 条未读' : ''}</p><Button primary onClick={() => enterBag(bagTabs[1])}>打开看山的背包</Button></Card></>
+        <Card><img className="wf-bags-image wf-bags-image-kanshan" src={highfiAssets.kanshanBackpack} alt=""/><h2>看山的背包</h2><p>带回的知乎经验{unread.length ? ' · ' + unread.length + ' 条未读' : ''}</p><Button primary onClick={() => enterBag(bagTabs[1])}>打开看山的背包</Button></Card></>
       break
     case 'history':
       contents = <>
@@ -758,6 +810,28 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
         else setToast('私人版本尚未保存，原输入仍保留。')
       }}>保存私人版本并预览公开草稿</Button>)
       break
+    case 'window':
+      contents = <SnowWindowEditor post={windowPost} update={saveWindowPost} storageError={windowStorageError}
+        practices={notebook.practices.filter(practice => practice.review && (practice.journalStatus === 'ready' || !practice.journalStatus))}
+        openPractice={id => go('share', { id })} openJournal={() => go('journal')}
+        publish={() => {
+          if (!windowPost.title.trim() || !windowPost.body.trim()) return
+          if (!saveWindowPost(previous => ({ ...previous, published: true, publishedAt: new Date().toISOString() }))) {
+            setToast('公开状态未能保存，请检查浏览器存储后重试。')
+            return
+          }
+          go('window-public', {}, true)
+        }}/>
+      break
+    case 'window-public':
+      contents = <SnowWindowPublic post={windowPost} openJournal={() => go('journal')}
+        edit={() => go('window', {}, true)}
+        save={() => setToast(saveWindowPost(previous => ({ ...previous, savedAt: new Date().toISOString() })) ? '私人版本已保存到当前浏览器。' : '保存失败，请重试。')}
+        unpublish={() => {
+          if (!saveWindowPost(previous => ({ ...previous, published: false }))) { setToast('状态未保存，请重试。'); return }
+          go('window', {}, true)
+        }}/>
+      break
     case 'share':
       if (item?.review) contents = <SharePage item={item} edit={editLocal} close={back} footer={children => <div className="wf-inline-footer">{footer(children)}</div>}/>
       break
@@ -792,7 +866,7 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
     }}>
     {name === 'chat' && <img className="wf-chat-scene" src={highfiAssets.scene} alt=""/>}
     <header className="wf-header">
-      {pages.length > 1 && <button className="wf-nav" disabled={practiceLocked} onClick={leave} aria-label={fromHome ? '返回雪屋' : '返回'}>
+      {pages.length > 1 && <button className="wf-nav" disabled={practiceLocked && name !== 'chat'} onClick={leave} aria-label={fromHome ? '返回雪屋' : '返回'}>
         <img src={'/assets/wireframe/' + (fromHome ? 'home' : 'back') + '.svg'} alt=""/>
       </button>}
       <h1>{page.title || titles[name]}</h1>
@@ -824,6 +898,12 @@ export default function Snowhouse({ fox, cards, cardMode, legacy, busy, retrieva
         {sheet.text && <p>{sheet.text}</p>}{sheet.extra}
         {sheet.action && <Button primary onClick={() => { setSheet(null); sheet.action() }}>{sheet.label || '确认'}</Button>}
       </div>
+    </Sheet>}
+    {voiceOpen && <Sheet title="语音输入" close={cancelVoice}>
+      <p role="status">{voiceText || voiceStatus}</p>
+      {voiceText && <p className="wf-muted">结束录音后，识别文字会填入聊天输入框，由你决定是否发送。</p>}
+      <Button onClick={cancelVoice}>取消</Button>
+      <Button primary onClick={finishVoice}>结束录音</Button>
     </Sheet>}
   </main>
 }
