@@ -169,6 +169,7 @@ test('Agent looks up external knowledge and persists only citations from the sea
 
   const reply = await data(await handlers.POST(request({ requestId: 'agent-source', content: '如何提高学习效率？' }, { cookie })))
   assert.deepEqual(reply.assistantMessage.sources.map(source => source.url), [sourceUrl])
+  assert.equal(reply.assistantMessage.content, "可以先试闭卷回忆。")
   const restored = await data(await handlers.GET(request(null, { cookie, conversationId: reply.conversationId })))
   assert.deepEqual(restored.messages[1].sources, reply.assistantMessage.sources)
 })

@@ -166,9 +166,8 @@ export async function runAgent(input: AgentInput, signal = AbortSignal.timeout(2
   const notice = retrieval === "failed" ? "本轮知乎检索暂时不可用。"
     : retrieval === "empty" || (retrieval === "found" && !sources.length)
       ? "本轮没有可引用的知乎结果。" : "";
-  const links = sources.map(({ title, url }) => `${title}：${url}`);
   return {
-    answer: [answer, notice, ...links].filter(Boolean).join("\n\n"),
+    answer: [answer, notice].filter(Boolean).join("\n\n"),
     sources,
     retrieval,
     query,

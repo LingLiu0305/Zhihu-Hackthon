@@ -406,6 +406,22 @@ body { background: #07162d; color: var(--ks-color-text); }
 .message--user { align-self: flex-end; background: #e3e3e3; }
 .message-role { display: none; }
 .message p { margin: 0; }
+.message-sources {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ks-color-border, #ddd7cf);
+  color: var(--ks-color-secondary);
+  font: var(--ks-type-bodySmall-size)/var(--ks-type-bodySmall-line-height) var(--ks-font-family);
+  white-space: normal;
+}
+.message-sources summary { cursor: pointer; }
+.message-sources ul { margin: 4px 0 0; padding-inline-start: 1.25em; }
+.message-sources a {
+  display: inline-block;
+  padding-block: 4px;
+  color: var(--ks-color-text);
+  text-underline-offset: 2px;
+}
 .conversation-status,
 .conversation-error { flex: 0 0 auto; margin: 0; font: var(--ks-type-bodySmall-size)/var(--ks-type-bodySmall-line-height) var(--ks-font-family); }
 .conversation-status { align-self: flex-start; padding: 5px 0; color: var(--ks-color-secondary); }

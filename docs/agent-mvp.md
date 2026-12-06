@@ -47,6 +47,6 @@ API 和现有 Worker 继续使用同一文件及原有迁移事务。部署需�
 - `lib/store.mjs` 和 `lib/store.d.mts` 提供增量迁移、会话归属及持久化。测试在 `tests/conversation.test.mjs`。
 - `scripts/agent-chat.mjs` 提供 CLI。`.env.example`、后端 README 和仓库 API 文档记录启用与接口。
 
-在后端按 [README](../kanshan-snow-hut/README.md#基础-agent-联调) 设置开关和凭据，启动 API 和 React 前端后从首页输入文字。也可在后端目录运行 `node scripts/agent-chat.mjs`。联调请求、引用结构和错误语义见 [API.md](../API.md)。正式页面可沿用现有发送和恢复方法，后续可用 `assistantMessage.sources` 渲染独立引用组件，及用记忆 API 提供查看和清除入口。
+在后端按 [README](../kanshan-snow-hut/README.md#基础-agent-联调) 设置开关和凭据，启动 API 和 React 前端后从首页输入文字。也可在后端目录运行 `node scripts/agent-chat.mjs`。联调请求、引用结构和错误语义见 [API.md](../API.md)。正式页面可沿用现有发送和恢复方法。H5 已使用 `assistantMessage.sources` 渲染独立折叠来源，旧消息中与结构化来源对应的重复网址会在加载时移除。记忆 API 可用于增加查看和清除入口。
 
-正式界面的独立引用样式、记忆管理控件、流式回复和跨设备账号同步留待后续。真实联调验证了上述合成用例。故障注入、清除及不同数据库版本的回归通过自动化验证。
+记忆管理控件、流式回复和跨设备账号同步留待后续。真实联调验证了上述合成用例。故障注入、清除及不同数据库版本的回归通过自动化验证。

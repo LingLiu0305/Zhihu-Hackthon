@@ -40,7 +40,7 @@
 
 ### 基础 Agent MVP（开关启用时）
 
-服务端配置 `KANSHAN_AGENT_ENABLED=true` 后，现有文字入口按需调用真实知乎搜索，使用会话摘要和同一匿名用户的相关记忆生成回复。原 GET/POST 请求及响应字段继续可用。`assistantMessage.sources` 是可选的数组，每项包含 `sourceId`、`title`、`url`。其 URL 由服务端按本次知乎搜索结果映射。回复正文末尾也包含来源，兼容当前 H5 的文本气泡。后续前端可读取结构化字段并统一呈现引用。
+服务端配置 `KANSHAN_AGENT_ENABLED=true` 后，现有文字入口按需调用真实知乎搜索，使用会话摘要和同一匿名用户的相关记忆生成回复。原 GET/POST 请求及响应字段继续可用。`assistantMessage.sources` 是可选的数组，每项包含 `sourceId`、`title`、`url`。其 URL 由服务端按本次知乎搜索结果映射。H5 将结构化来源放在回复下方的折叠区，只显示可点击的标题。早期保存的回复正文可能带有重复的来源尾部，H5 会在读取时去除该尾部。
 
 请求仍为 `POST /api/conversation`，配合同源匿名 Cookie。首轮示例：
 

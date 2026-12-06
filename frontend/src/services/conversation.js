@@ -62,6 +62,27 @@ async function request(path, options = {}) {
   }
 }
 
+function normalizeAssistantSources(message) {
+  if (message.role !== 'assistant' || !Array.isArray(message.sources) || !message.sources.length) return message
+  const sources = message.sources.filter(source => {
+    if (typeof source?.sourceId !== 'string' || typeof source.title !== 'string'
+      || !source.title.trim() || typeof source.url !== 'string') return false
+    try {
+      const url = new URL(source.url)
+      return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password
+        && (url.hostname === 'zhihu.com' || url.hostname.endsWith('.zhihu.com'))
+    } catch {
+      return false
+    }
+  })
+  // Early Agent replies also stored this exact citation footer inside content.
+  const footer = sources.map(({ title, url }) => `\n\n${title}：${url}`).join('')
+  const content = footer && message.content?.endsWith(footer)
+    ? message.content.slice(0, -footer.length)
+    : message.content
+  return { ...message, content, sources }
+}
+
 export async function getConversation(conversationId, { signal } = {}) {
   const query = conversationId ? `?id=${encodeURIComponent(conversationId)}` : ''
   const data = await request(`/api/conversation${query}`, { signal })
@@ -74,7 +95,7 @@ export async function getConversation(conversationId, { signal } = {}) {
   if (!(data.conversationId === null || typeof data.conversationId === 'string') || !validMessages) {
     throw new ConversationApiError('聊天服务的会话恢复数据格式不符合约定')
   }
-  return data
+  return { ...data, messages: data.messages.map(normalizeAssistantSources) }
 }
 
 export async function postConversation({ requestId, content, conversationId, signal }) {
@@ -88,7 +109,7 @@ export async function postConversation({ requestId, content, conversationId, sig
   if (typeof data.conversationId !== 'string' || data.userMessage?.role !== 'user' || data.assistantMessage?.role !== 'assistant') {
     throw new ConversationApiError('聊天服务的发送响应格式不符合约定')
   }
-  return data
+  return { ...data, assistantMessage: normalizeAssistantSources(data.assistantMessage) }
 }
 
 export { ConversationApiError }
