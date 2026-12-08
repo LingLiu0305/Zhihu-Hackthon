@@ -84,10 +84,11 @@ export function conversationReducer(state, action) {
     case 'restore-success': {
       const serverMessages = dedupeMessages(action.messages)
       const previousSessionKey = state.conversation.conversationId || NEW_SESSION
-      const nextSession = state.sessions[action.conversationId] || state.sessions[previousSessionKey] || {
+      const sameSession = (action.conversationId || NEW_SESSION) === previousSessionKey
+      const nextSession = state.sessions[action.conversationId || NEW_SESSION] || (sameSession ? {
         draft: state.conversation.draft, readScrollTop: state.conversation.readScrollTop, draftRevision: state.conversation.draftRevision,
-      }
-      const pending = nextSession.pending || state.conversationStatus.pendingMessage
+      } : { draft: '', readScrollTop: 0, draftRevision: 0 })
+      const pending = nextSession.pending || (sameSession ? state.conversationStatus.pendingMessage : null)
       // History has no requestId relation. Keep the pending bubble until the original request is idempotently confirmed.
       const messages = pending && !serverMessages.some(message => message.messageId === pending.optimisticId)
         ? [...serverMessages, { messageId: pending.optimisticId, role: 'user', content: pending.content, createdAt: new Date().toISOString(), pending: true }]

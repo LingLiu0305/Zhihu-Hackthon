@@ -67,7 +67,7 @@ export default function SnowhouseScene({ away, returned, unread, noteStatus, onO
         return <Element key={id} className="wf-scene-entry" style={rect(bounds)}
           {...(open ? { 'aria-label': id === 'backpack' && unread ? label + '，' + unread + '条未读' : label, onClick: open } : {})}>
           <img src={highfiAssets[id]} alt={open ? '' : label} draggable="false" style={localRect(art, bounds)}/>
-          <img src={assetRoot + '02_ui/' + id + '_label.png'} alt="" draggable="false" style={localRect(badge, bounds)}/>
+          {id !== 'window' && <span className="wf-scene-label" style={localRect(badge, bounds)}>{id === 'memo' ? '看山的便签' : id === 'backpack' ? '双背包' : '我的手帐'}</span>}
           {id === 'backpack' && unread > 0 && <span className="wf-scene-unread" aria-hidden="true">{unread}</span>}
         </Element>
       })}

@@ -91,7 +91,9 @@ export function returnedExplorationNote(cardsFound, unreadCount) {
   }
   return {
     title: '看山采风回来了',
-    text: cardsFound > 0
+    text: !Number.isInteger(cardsFound) || cardsFound < 0
+      ? '本轮采风已完成，真实检索卡片数暂无数量。'
+      : cardsFound > 0
       ? '本次带回 ' + cardsFound + ' 条经验，可以在看山的背包回看。'
       : '本次没有找到合适的知乎经验。',
   }
