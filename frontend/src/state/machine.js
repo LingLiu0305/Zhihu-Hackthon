@@ -21,7 +21,7 @@ export function reducer(state, action) {
       return { ...state, selected: { ...state.selected, [action.side]: next }, analysis: null }
     }
     case Action.SET_ANALYSIS: return { ...state, fox: FoxStatus.EXCHANGING, analysis: action.analysis }
-    case Action.SAVE_JOURNAL: return { ...state, fox: FoxStatus.SAVED, journal: [action.entry, ...state.journal] }
+    case Action.SAVE_JOURNAL: return { ...state, fox: FoxStatus.SAVED, journal: [action.entry, ...state.journal], panel: state.panel === Panel.BACKPACK ? Panel.JOURNAL : state.panel }
     case Action.SET_LOADING: return { ...state, loading: action.loading }
     case Action.SET_ERROR: return { ...state, fox: FoxStatus.ERROR, error: action.error, loading: false, note: state.note ? { ...state.note, status: 'error', currentTask: action.error } : state.note }
     case Action.RESET: return { ...initialState, journal: state.journal }

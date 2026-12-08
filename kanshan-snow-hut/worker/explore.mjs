@@ -4,8 +4,8 @@ import { curateKnowledgeCards, createSearchExcerptCards } from '../lib/knowledge
 
 const sleep = ms => new Promise(resolveSleep => setTimeout(resolveSleep, ms))
 
-export async function processNextExplore(store, { search, now = Date.now(), clock = () => Date.now(), leaseMs = 120_000 } = {}) {
-  const task = store.claimNext({ now, leaseMs, maxAttempts: 2, maxQueueAgeMs: 300_000 })
+export async function processNextExplore(store, { search, now = Date.now(), clock = () => Date.now(), leaseMs = 120_000, minimumDelayMs = 0 } = {}) {
+  const task = store.claimNext({ now, leaseMs, maxAttempts: 2, maxQueueAgeMs: 300_000, minimumDelayMs })
   if (!task) return false
   try {
     const result = await search(task.goal)
@@ -49,6 +49,8 @@ export async function runWorker() {
     import('../lib/zhihu-search.ts'),
     import('../lib/card-model.ts'),
   ])
+  const delay = Number(process.env.EXPLORE_MIN_DELAY_MS ?? 0)
+  const minimumDelayMs = Number.isSafeInteger(delay) && delay >= 0 ? delay : 0
   let running = true
   const stop = () => { running = false }
   process.once('SIGINT', stop)
@@ -56,6 +58,7 @@ export async function runWorker() {
   try {
     while (running) {
       const worked = await processNextExplore(store, {
+        minimumDelayMs,
         search: (goal) => searchAndCurate(goal, {
           searchCandidates: searchModule.searchZhihuCandidates,
           requestJson: (messages) => cardModelModule.requestCardModelJson(messages),

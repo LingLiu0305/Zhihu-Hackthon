@@ -9,19 +9,13 @@ npm ci
 npm run db:init
 ```
 
-在第一个终端启动 API：
+在第一个终端同时启动 API 和采风 worker。worker 异常退出后会自动重启：
 
 ```bash
 npm run dev
 ```
 
-在第二个终端启动探索 worker。进程异常退出后会由本地守护脚本自动重启：
-
-```bash
-npm run worker
-```
-
-在第三个终端启动 H5：
+在第二个终端启动 H5：
 
 ```bash
 cd ../frontend

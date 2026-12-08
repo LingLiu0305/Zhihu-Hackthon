@@ -72,6 +72,10 @@ export async function POST(request: Request) {
   if (body.feedback.trim().length > 2_000) {
     return attachSessionHeaders(apiFailure("BAD_REQUEST", "feedback 不能超过 2000 个字符。", 400), session);
   }
+  if (body.attemptedAction !== undefined &&
+    (typeof body.attemptedAction !== "string" || body.attemptedAction.trim().length > 500)) {
+    return attachSessionHeaders(apiFailure("BAD_REQUEST", "attemptedAction 必须是不超过 500 个字符的字符串。", 400), session);
+  }
 
   if (
     !Array.isArray(body.selectedCardIds) ||
@@ -124,6 +128,7 @@ export async function POST(request: Request) {
       goal: record.goal,
       feedback: body.feedback.trim(),
       selectedCards,
+      attemptedAction: typeof body.attemptedAction === "string" ? body.attemptedAction.trim() : undefined,
     });
     return attachSessionHeaders(apiSuccess({ ...analysis, demo: false }), session);
   } catch (error) {

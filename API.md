@@ -31,7 +31,7 @@
 { "conversationId": "conv_服务端返回的UUID", "requestId": "另一条消息的 UUID", "content": "你也喜欢这种声音吗？" }
 ```
 
-成功时 `data` 返回 `{ conversationId, requestId, userMessage, assistantMessage }`。两条消息各有 `{ messageId, role, content, createdAt }`，角色分别为 `user` 和 `assistant`，时间为 ISO 8601 UTC。回复为正文字符串，前端按文本渲染。服务端保存整轮消息后才返回成功，对话存在 SQLite，前端可保存 ID 以恢复历史。模型每次接收最近 6 个已完成的往返和当前消息，历史消息送入模型时每条最多 2000 个字符。
+成功时 `data` 返回 `{ conversationId, requestId, userMessage, assistantMessage }`。两条消息各有 `{ messageId, role, content, createdAt }`，角色分别为 `user` 和 `assistant`，时间为 ISO 8601 UTC；`userMessage` 另带本轮 `requestId`。`GET /api/conversation?id=...` 恢复的每条用户消息也包含其 `requestId`，供前端刷新后核对待确认发送是否已提交。回复为正文字符串，前端按文本渲染。服务端保存整轮消息后才返回成功，对话存在 SQLite，前端可保存 ID 以恢复历史。模型每次接收最近 6 个已完成的往返和当前消息，历史消息送入模型时每条最多 2000 个字符。
 
 - `content` 去首尾空白后为 1–2000 个字符，`requestId` 为 1–128 个字符。每条新消息使用新 ID，同一条消息重试原样重发，包括首次请求仍省略对话 ID。成功的请求重复发送会返回原来的消息 ID。
 - 同一对话逐条发送。HTTP 409 / `CONVERSATION_CHANGED` 表示另一条消息已写入，先 GET 最新对话，再用原请求重试。HTTP 409 / `REQUEST_CONFLICT` 表示同一请求 ID 被用于其他内容或对话。编辑失败消息后再次发送时，生成新请求 ID。
@@ -40,7 +40,7 @@
 
 ### 基础 Agent MVP（开关启用时）
 
-服务端配置 `KANSHAN_AGENT_ENABLED=true` 后，现有文字入口按需调用真实知乎搜索，使用会话摘要和同一匿名用户的相关记忆生成回复。原 GET/POST 请求及响应字段继续可用。`assistantMessage.sources` 是可选的数组，每项包含 `sourceId`、`title`、`url`。其 URL 由服务端按本次知乎搜索结果映射。可选 `attribution: { advice, quote }` 将正文中的建议与该搜索摘要内的原话关联，服务端逐字核对两个片段。没有通过校验时只保留真实来源链接。H5 在对应建议的段落下显示可点击的知乎标题；通过校验的摘要片段可展开查看。旧记录的来源标题显示在回复末尾。早期保存的回复正文可能带有重复的来源尾部，H5 会在读取时去除该尾部。
+服务端配置 `KANSHAN_AGENT_ENABLED=true` 后，经典版入口（`?view=classic`）按需调用真实知乎搜索，使用会话摘要和同一匿名用户的相关记忆生成回复。原 GET/POST 请求及响应字段继续可用。`assistantMessage.sources` 是可选的数组，每项包含 `sourceId`、`title`、`url`。其 URL 由服务端按本次知乎搜索结果映射。可选 `attribution: { advice, quote }` 将正文中的建议与该搜索摘要内的原话关联，服务端逐字核对两个片段。没有通过校验时只保留真实来源链接。H5 在对应建议的段落下显示可点击的知乎标题；通过校验的摘要片段可展开查看。旧记录的来源标题显示在回复末尾。早期保存的回复正文可能带有重复的来源尾部，H5 会在读取时去除该尾部。
 
 当 Agent 生成可执行计划时，`assistantMessage.plan` 包含标题、用时、分组步骤和可选追问，随聊天持久化。正文提供简短导语。普通聊天继续使用 `content`，无需读取计划字段。旧版特定的 Markdown 计划列表在 H5 恢复时会转为卡片。
 
@@ -191,6 +191,7 @@ SQLite v10 通过实际表名兼容两个旧 v4 分支，保留已有记录，�
   "exploreId": "exp_...",
   "feedback": "用户实际反馈",
   "selectedCardIds": ["f1"],
+  "attemptedAction": "把手机放到床够不到的地方",
   "goal": {
     "question": "尝试改变熬夜习惯",
     "intent": "逐步减少睡前刷屏并改善入睡时间"
@@ -203,6 +204,7 @@ SQLite v10 通过实际表名兼容两个旧 v4 分支，保留已有记录，�
 | `exploreId` | string | 是 | 本轮 `/api/explore` 返回的 ID |
 | `feedback` | string | 是 | 用户实际反馈；用户侧选卡内容由前端整理进反馈文本，不放入 `selectedCardIds` |
 | `selectedCardIds` | string[] | 是 | 仅 `cards.fox` 中本轮看山卡片的选中 ID，可为空数组 `[]` |
+| `attemptedAction` | string | 否 | 用户实际尝试的行动，最多 500 个字符；传给直答作为复盘背景 |
 | `goal` | object | 否 | `{ "question": "string", "intent": "string" }`；后端以 `exploreId` 对应的本轮目标与卡片为准 |
 
 后端须验证 `exploreId` 有效，并校验每个卡片 ID 属于该轮任务。不属于本轮的卡片或无效任务应返回明确业务错误（例如 `INVALID_EXPLORE_ID`、`CARD_NOT_IN_EXPLORE`），不可静默使用其他轮次的数据。
@@ -227,6 +229,9 @@ SQLite v10 通过实际表名兼容两个旧 v4 分支，保留已有记录，�
 
 ```json
 {
+  "entryId": "一条手账对应一个 UUID",
+  "exploreId": "exp_...",
+  "usedCardIds": ["f1"],
   "entry": {
     "goal": "尝试改变熬夜习惯",
     "tried": "放远手机后换平板继续刷",
@@ -239,9 +244,11 @@ SQLite v10 通过实际表名兼容两个旧 v4 分支，保留已有记录，�
 
 `goal` 是共同目标，不是 `feedback`；`tried` 保存真实反馈；`analysis` 保存分析；`next` 保存用户确认或编辑后的建议；`time` 为 ISO 8601 字符串。
 
-POST 成功：`{ "ok": true, "data": { "ok": true }, "error": null }`。
+POST 可选接收 `entryId`、`exploreId` 和 `usedCardIds`。同一 `entryId` 与相同内容重放返回原成功结果，内容不同返回 HTTP 409 / `REQUEST_CONFLICT`。当提供 `exploreId` 时，服务端验证该会话已完成的探索，并从探索记录快照补入 `originalAnswerUrl` 与 `references`。`usedCardIds` 必须属于该轮 `cards.fox`。
 
-GET 成功：`{ "ok": true, "data": { "history": [ { "goal": "...", "tried": "...", "analysis": "...", "next": "...", "time": "2026-12-01T13:00:00.000Z" } ] }, "error": null }`。
+POST 成功：`{ "ok": true, "data": { "ok": true, "entry": {} }, "error": null }`。
+
+GET 成功：`{ "ok": true, "data": { "history": [ { "entryId": "...", "goal": "...", "tried": "...", "analysis": "...", "next": "...", "time": "2026-12-01T13:00:00.000Z", "originalAnswerUrl": null, "references": [] } ] }, "error": null }`。
 
 目标契约是由服务端匿名会话 Cookie 隔离同一浏览器的记录，并在刷新后通过 GET 恢复。后端 SQLite 文件持久化探索与手账；开发默认位于 `kanshan-snow-hut/data/kanshan.sqlite`，自托管时 API 和 worker 必须挂载同一持久卷并配置相同的绝对 `KANSHAN_DB_PATH`。浏览器模拟模式的 localStorage 记录只留在浏览器，不自动上传后端。
 
@@ -273,7 +280,7 @@ HTTP 错误或统一包 `ok: false` 时前端显示 `error.message`；错误码�
 - `/api/exchange` 默认调用知乎直答 `zhida-fast-1p5`，读取本轮目标、反馈和已选卡片；通过 `ZHIHU_ZHIDA_MODEL` 配置模型。`ZHIHU_ZHIDA_MODE=demo` 才会启用规则样例，返回 `demo: true`；真实服务失败不会回退到样例。
 - 服务端在 `kanshan-snow-hut/.env.local` 读取 `ZHIHU_ACCESS_SECRET`；可用 `ZHIHU_ZHIDA_MODEL` 切换模型、`ZHIHU_ZHIDA_MODE=demo` 显式打开规则样例。前端本地样例模式仍由 `frontend/.env.local` 的 `VITE_USE_MOCK` 控制。
 - 匿名会话 Cookie 有效期 30 天；SQLite 按会话隔离探索和手账。服务重启后数据保留，匿名会话无法访问其他会话的探索或手账。
-- 前端在请求前保存 requestId 和目标，取得 exploreId 后保存恢复指针；重新打开页面会先初始化手账会话，再恢复探索轮询。页面关闭不取消服务端 worker。
+- 前端在请求前保存 requestId 和目标，取得 exploreId 后保存恢复指针。重新打开页面或页面等待超时后重试时，继续查询原任务。服务端明确返回失败或任务失效后，重试才用原目标提交新任务。页面关闭不取消服务端 worker。
 - SQLite 需要 Node 24 长驻 API、worker 和共同持久卷。部署使用短生命周期函数或临时文件系统时，当前方案不能提供持久化保证。
 
 ## Agent Harness V0.1
@@ -310,3 +317,53 @@ Agent 开关启用时，已创建会话的聊天 GET/POST 成功响应可包含 
 | 全量浏览器验收 | 未完成。 | 多 viewport、麦克风权限、通知授权、归来加速开关与实际等待、异常链路、不同匿名会话隔离的实机验收。 |
 
 部署前可运行 `npm run check:config`（`kanshan-snow-hut/scripts/check-config.mjs`）自检必需环境变量、占位值、`KANSHAN_DB_PATH` 绝对路径与目录可写性；脚本只报告是否就绪，不打印任何凭据值，自检通过也不代表已部署或已上线。`--strict` 可用于 CI 门禁。
+## HIG 前端联调接口
+
+这些接口沿用统一响应包和当前浏览器的匿名 Cookie。所有对话、实践、问题和手帐均按匿名会话隔离。换设备或清除 Cookie 后，服务端无法找回原匿名会话。浏览器已有的本地数据需要前端另行迁移。
+
+### 对话与计划
+
+| 方法与路径 | 请求与响应 |
+|---|---|
+| `GET /api/conversations` | 按最后回复时间倒序返回 `conversations[{conversationId,title,preview,turnCount,updatedAt}]`。有对话主题时，`title` 和 `preview` 分别为主题标题和摘要。旧记录缺少主题时使用首条用户消息。支持 `limit`（默认 30，上限 100）和 `offset`，返回 `nextOffset` 或 `null`。 |
+| `POST /api/conversation/regenerate` | 传 `{conversationId,requestId}`。保留最新一轮的用户消息，替换看山回复并返回这一轮。重复提交相同请求 ID 返回同一次生成结果，对话已更新时返回 409。 |
+| `POST /api/conversation/experience` | 传 `{conversationId?,experience:{id?,exploreId?,title?,summary?},practice?}`。从当前会话的原对话和选中经验生成开场解读，返回 `{content,basis}`，`basis` 为 `excerpt` 或 `summary`。解读供打开经验时显示，不写入正式聊天轮次，也不修改实践。 |
+| `POST /api/conversation` | 原 JSON 契约继续可用。传 `includeSuggestedActions: true` 让模型根据上下文返回 `suggestedActions`，每项含 `type`、`label`，问题或反馈带 `payload.text`。可传当前 `practiceId`，启用与该实践相关的反馈及调整建议。可用类型为 `create_plan`、`adjust_plan`、`save_question`、`save_feedback`。没有明确意图或识别服务不可用时返回空数组。建议不会自动保存数据。 |
+| `POST /api/plan-draft` | 传 `{mode,messages,practice?,multiStage?,firstAction?}`。取最近 10 条对话，优先使用已配置的结构化模型。`create` 返回 `{title,goal,action,period,frequency}`。单阶段缺少周期或记录时机时，默认先试一次、尝试后记录。`multiStage: true` 时也返回 `stages[{name,goal,action,period}]`。`adjust` 需传已有 `practice.action`，返回 `{action,reason,changeLabel}`。每个匿名会话每分钟最多 8 次，超限返回 429。 |
+
+新版 HIG 是默认入口，发送聊天消息时带 `useZhihuKnowledge: true`，使用独立于经典版 Agent Harness 的对话流程。可检索的问题会先根据上下文提炼通用关键词，查找知乎摘录，再结合相关内容回答。`assistantMessage.sources` 仅保存本轮采用且能在摘录中验证的 `{title,url,quote}`。`assistantMessage.knowledgeStatus` 为 `used`、`skipped`、`no_match` 或 `unavailable`，与消息一起保存并可从历史恢复。
+
+`assistantMessage.conversationTopic` 为可选的 `{title,summary}`，基于上下文与上一次主题整理，随回复保存。HIG 的对话历史和「记为我的问题」共用此主题。新记录保存会话 ID，可从问题详情继续原对话。
+
+`assistantMessage.practiceDecision` 可选。`{kind:"clarify",question}` 引导看山在回复里问一个关键问题。`{kind:"offer",firstAction}` 表示当前信息足够试一小步，前端可在回复完成后展示整理入口。`{kind:"draft",firstAction}` 表示用户已明确要求制定计划，前端自动调用 `/api/plan-draft` 生成待确认卡。两种入口均可传入 `firstAction`，由用户确认后才开始实践。
+
+对话发送使用 `Accept: text/event-stream` 时，逐段收到 `event: delta`，数据为 `{type:"delta",delta}`。成功由 `event: done` 返回完整消息与标准响应包，失败由 `event: error` 返回 `status` 和 `envelope`。流式 HTTP 状态为 200，前端需读取终态事件判断成败。若模型只返回完整 JSON，则收到一个包含完整文本的 delta。使用 `Accept: application/x-ndjson` 时，逐行返回累计文本 `preview` 和带响应包的 `final`。两种流协议都支持 `stage` 事件（`searching` / `writing`）；检索依据核验通过后开始传输正文。中途取消会停止本次生成，恢复对话时以已保存的最终消息为准。
+
+### 实践与手帐
+
+`POST /api/share-draft` 接收 `{topic,goal,actualAction,records,assessment,attempted}`，产出可编辑的第一人称分享标题和正文 `{title,body}`。仅使用列出的实践字段，要求至少有一条实际做法或实践记录。接口只生成草稿。
+
+| 方法与路径 | 请求与响应 |
+|---|---|
+| `GET /api/practices` | 返回 `{practices}`，可按 `?status=ready\|active\|paused\|ended` 筛选。 |
+| `POST /api/practices` | 传 `{title,goal,action,period?,frequency?,status?,source?,conversationId?,stages?,id?}`，返回 `{practice}`。状态默认 `ready`，也可直接设为 `active`。带稳定的 `id` 可安全重试创建。 |
+| `PATCH /api/practices/:id` | 更新标题、目标、周期、频率、提醒、草稿，或开始、搁置、继续实践。已开始的行动方案通过 `adjust` 修改，结束通过 `review`。 |
+| `DELETE /api/practices/:id` | 删除未开始的实践，返回 `{deleted:true}`。 |
+| `POST /api/practices/:id/records` | 传 `{text,version?,id?}`，返回 `{practice,record}`。以同一反馈 ID 重试不会追加重复记录。 |
+| `POST /api/practices/:id/adjust` | 传 `{action,reason,changeLabel?}`，返回新版 `{practice}`。服务端保留旧行动和调整原因，实践状态维持进行中或搁置。 |
+| `POST /api/practices/:id/review` | 传 `{summary,attempted,result,next}`，同一事务中结束实践并写入手帐，返回 `{practice,journalEntryId}`。再次请求返回原手帐编号。 |
+| `PATCH /api/journal/:entryId` | 传 `{summary?,privateNote?}`，返回 `{entry}`。总结同时更新兼容字段 `analysis`。私人感想单列，公开预览仅应读取公开字段。 |
+| `DELETE /api/journal/:entryId` | 删除指定手帐，返回 `{deleted:true}`。 |
+
+### 背包、采风与陪伴
+
+| 方法与路径 | 请求与响应 |
+|---|---|
+| `GET /api/questions` | 返回 `{questions}`。支持 `?status=all\|recorded\|pending\|archived`。 |
+| `POST /api/questions` | 传 `{text,originMessage?,conversationId?,linkedPracticeId?,status?,id?}`，返回 `{question}`。 |
+| `PATCH /api/questions/:id` | 传 `{text?,status?,linkedPracticeId?}`，返回 `{question}`。支持归档或恢复。 |
+| `POST /api/explore` | 原请求可追加 `practiceId` 和 `topic`。传实践 ID 时须属于当前会话。worker 可通过 `EXPLORE_MIN_DELAY_MS` 设置最早开始时间，默认 0 毫秒。 |
+| `GET /api/experiences` | 返回 `{cards,activeTasks}`。卡片含 `id,sourceCardId,exploreId,practiceId,topic,seen,hidden,broughtAt`。 |
+| `PATCH /api/experiences/:cardId` | 传 `{seen?,hidden?}`，返回 `{card}`。路径使用 GET 返回的完整 `id`，引用采风原卡时用 `sourceCardId`。 |
+| `POST /api/zhihu/parse` | 传 `{url}`。使用知乎搜索返回的同一条回答，返回 `{url,title,author,summary}`。作者或摘要未提供时为 `null`，搜索未命中精确回答时返回 404，前端可保留原链接。 |
+| `GET /api/companion/status` | 返回 `{greetings,carePrompt}`。根据当前实践和未读采风卡返回文案。进行中实践超过三天未记录时可返回 `{practiceId,message}`，其余情况为 `null`。 |

@@ -1,21 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { createRequire } from 'node:module'
 import test from 'node:test'
-import ts from 'typescript'
-
-const tempDir = mkdtempSync(join(tmpdir(), 'kanshan-card-model-test-'))
-const source = readFileSync(new URL('../lib/card-model.ts', import.meta.url), 'utf8')
-const compiled = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-})
-const compiledPath = join(tempDir, 'card-model.cjs')
-writeFileSync(compiledPath, compiled.outputText)
-const { requestCardModelJson, CardModelError } = createRequire(import.meta.url)(compiledPath)
-
-test.after(() => rmSync(tempDir, { recursive: true, force: true }))
+import { requestCardModelJson, CardModelError } from '../lib/card-model.ts'
 
 const env = {
   KANSHAN_CARD_MODEL_API_KEY: 'test-key-do-not-log',

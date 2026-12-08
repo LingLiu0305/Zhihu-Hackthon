@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { resolve } from 'node:path'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { buildReport, configState, databasePath, formatReport } from '../scripts/check-config.mjs'
 
 const configured = {
@@ -32,8 +34,10 @@ test('数据库路径：默认相对当前目录，自定义必须为绝对路�
   assert.equal(relative.explicit, true)
 })
 
-test('报告：必需配置齐全且目录可写时 ready', () => {
-  const report = buildReport(configured, { cwd: process.cwd(), dotEnvExists: true })
+test('报告：必需配置齐全且目录可写时 ready', t => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'kanshan-config-test-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const report = buildReport({ ...configured, KANSHAN_DB_PATH: resolve(dir, 'kanshan.sqlite') }, { dotEnvExists: true })
   assert.equal(report.ready, true)
   assert.deepEqual(report.missing, [])
   assert.deepEqual(report.problems, [])

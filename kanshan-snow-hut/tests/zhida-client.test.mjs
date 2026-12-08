@@ -1,22 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { createRequire } from 'node:module'
 import test from 'node:test'
-import ts from 'typescript'
-
-const sourcePath = new URL('../lib/zhida.ts', import.meta.url)
-const tempDir = mkdtempSync(join(tmpdir(), 'kanshan-zhida-test-'))
-const compiledPath = join(tempDir, 'zhida.cjs')
-const source = readFileSync(sourcePath, 'utf8')
-const compiled = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-})
-writeFileSync(compiledPath, compiled.outputText)
-const { requestZhidaAnalysis, requestZhidaJson, ZhidaClientError } = createRequire(import.meta.url)(compiledPath)
-
-test.after(() => rmSync(tempDir, { recursive: true, force: true }))
+import { requestZhidaAnalysis, requestZhidaJson, ZhidaClientError } from '../lib/zhida.ts'
 
 const goal = { question: '尝试改变熬夜习惯', intent: '减少睡前刷屏并改善作息' }
 const selectedCards = [{
@@ -46,7 +30,7 @@ test('sends zhida-fast-1p5 as non-streaming and returns validated JSON', async (
         analysis: '刷屏转移到了平板。',
         suggestion: '今晚把手机和平板都放到卧室外充电。',
         reason: '只移走手机仍有替代设备。',
-        usedCardIds: ['zhihu-round-card'],
+        usedCardIds: ['卡片1'],
       }))
     },
   })
@@ -54,7 +38,27 @@ test('sends zhida-fast-1p5 as non-streaming and returns validated JSON', async (
   assert.equal(captured.url, 'https://developer.zhihu.com/v1/chat/completions')
   assert.equal(captured.body.model, 'zhida-fast-1p5')
   assert.equal(captured.body.stream, false)
+  const prompt = captured.body.messages.at(-1).content
+  assert.match(prompt, /"id":"卡片1"/)
+  assert.doesNotMatch(prompt, /zhihu-round-card/)
   assert.deepEqual(result.usedCardIds, ['zhihu-round-card'])
+})
+
+test('includes the user supplied attempted action in review context', async () => {
+  let requestBody
+  await requestZhidaAnalysis({
+    goal: { question: '改善睡眠', intent: '减少晚睡' },
+    feedback: '换平板继续刷',
+    attemptedAction: '把手机放到卧室外',
+    selectedCards: [],
+  }, {
+    env: { ZHIHU_ACCESS_SECRET: 'test-secret', ZHIHU_ZHIDA_MODEL: 'zhida-fast-1p5' },
+    fetchImpl: async (_url, options) => {
+      requestBody = JSON.parse(options.body)
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ analysis: '分析', suggestion: '建议', reason: '理由', usedCardIds: [] }) } }] })
+    },
+  })
+  assert.match(requestBody.messages.at(-1).content, /把手机放到卧室外/)
 })
 
 test('allows empty selected cards and requires empty usedCardIds', async () => {

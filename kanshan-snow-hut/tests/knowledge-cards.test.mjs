@@ -92,6 +92,19 @@ test('rejects a card summary copied verbatim from the source excerpt', async () 
   }] })), /复制了搜索原文/)
 })
 
+test('retries repeated source IDs with unique-source instructions before returning model cards', async () => {
+  const card = { sourceId: 'src-a', title: '设备收尾', summary: '睡前把电子设备带出卧室。', condition: '原文未说明', reason: '减少睡前刷屏机会。' }
+  let attempts = 0
+  const result = await curateKnowledgeCards(goal, candidates, async messages => {
+    if (++attempts === 1) return { cards: [card, card] }
+    assert.match(messages.at(-1).content, /每个来源编号最多使用一次/)
+    return { cards: [card] }
+  })
+  assert.equal(attempts, 2)
+  assert.equal(result.cardMode, 'model')
+  assert.equal(result.cards[0].sourceUrl, candidates[0].url)
+})
+
 test('builds honest search excerpt fallback cards with original source links', () => {
   const cards = createSearchExcerptCards(candidates)
   assert.equal(cards.length, 2)
@@ -107,7 +120,7 @@ test('an excerpt without content tells the user to open the source', () => {
 })
 
 test('keeps fallback card summaries short', () => {
-  const [card] = createSearchExcerptCards([{ ...candidates[0], excerpt: '摘'.repeat(500) }])
-  assert.equal(card.summary.length, 61)
+  const [card] = createSearchExcerptCards([{ ...candidates[0], excerpt: '🌙'.repeat(500) }])
+  assert.equal(card.summary, `${'🌙'.repeat(59)}…`)
   assert.ok(card.summary.endsWith('…'))
 })

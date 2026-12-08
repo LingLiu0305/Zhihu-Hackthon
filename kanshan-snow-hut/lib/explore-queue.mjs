@@ -35,6 +35,16 @@ export async function acceptExplore(request, sessionId, store) {
     return failure('BAD_REQUEST', 'requestId 必须是 1–128 个字符的字符串。', 400)
   }
 
+  const practiceId = body.practiceId ?? null
+  const topic = body.topic ?? null
+  if ((practiceId !== null && (typeof practiceId !== 'string' || !practiceId.trim() || practiceId.length > 128)) ||
+    (topic !== null && (typeof topic !== 'string' || !topic.trim() || topic.length > 200))) {
+    return failure('BAD_REQUEST', 'practiceId 或 topic 无效。', 400)
+  }
+  if (practiceId !== null && !store.getNotebookItem(sessionId, 'practice', practiceId)) {
+    return failure('PRACTICE_NOT_FOUND', '找不到关联实践。', 404)
+  }
+
   try {
     const result = store.createExploration({
       id: `exp_${randomUUID()}`,
@@ -42,6 +52,7 @@ export async function acceptExplore(request, sessionId, store) {
       requestId: body.requestId?.trim() || null,
       goal: { question: question.trim(), intent: intent.trim(), originalAnswerUrl },
       originalAnswerUrl,
+      practiceId, topic: topic?.trim() ?? null,
     })
     return Response.json({ ok: true, data: { exploreId: result.record.id }, error: null })
   } catch (error) {

@@ -1,3 +1,4 @@
+import { readCompletionStream } from "./completion-stream.mjs";
 import type { ZhidaMessage } from "@/lib/zhida";
 
 const REQUEST_TIMEOUT_MS = 25_000;
@@ -120,9 +121,8 @@ export async function requestStructuredModelJson(
     };
   }
 
-  const signal = options.signal
-    ? AbortSignal.any([options.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
-    : AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
   let response: Response;
   try {
     response = await (options.fetchImpl ?? fetch)(endpoint, {
@@ -152,40 +152,16 @@ export async function requestStructuredModelJson(
     throw new CardModelError("RETRIEVE_FAILED", `知识卡模型暂不可用（HTTP ${response.status}）。`, 502);
   }
 
-  if (options.onPartialJson && response.headers.get("content-type")?.includes("text/event-stream") && response.body) {
-    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-    let buffer = "";
-    let content = "";
-    let completed = false;
+  if (options.onPartialJson && response.body && response.headers.get("content-type")?.includes("text/event-stream")) {
+    const emit = options.onPartialJson;
+    let partial = "";
     try {
-      while (!completed) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += value;
-        const lines = buffer.split(/\r?\n/);
-        buffer = lines.pop() ?? "";
-        for (const line of lines) {
-          if (!line.startsWith("data:")) continue;
-          const data = line.slice(5).trim();
-          if (data === "[DONE]") { completed = true; break; }
-          const choice = JSON.parse(data).choices?.[0];
-          if (choice?.finish_reason === "stop") completed = true;
-          const delta = choice?.delta?.content;
-          if (typeof delta !== "string") continue;
-          content += delta;
-          if (content.length > 100_000) throw new Error("stream too large");
-          options.onPartialJson(content);
-        }
-      }
-      if (!completed) throw new Error("incomplete model reply");
+      const content = await readCompletionStream(response.body, delta => { partial += delta; emit(partial); });
       return parseContent(content);
     } catch {
-      throw new CardModelError("RETRIEVE_FAILED", "模型回复中断，请重试。", signal.aborted ? 504 : 502);
-    } finally {
-      await reader.cancel().catch(() => {});
+      throw new CardModelError("RETRIEVE_FAILED", "模型回复中断，请重试。", 502);
     }
   }
-
   let payload: unknown;
   try {
     payload = await response.json();

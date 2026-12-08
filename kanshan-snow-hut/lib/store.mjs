@@ -254,13 +254,31 @@ function decodeConversationPractice(row) {
   }
 }
 
+const notebookSchema = `
+CREATE TABLE IF NOT EXISTS conversation_regenerations (
+  session_id TEXT NOT NULL, request_id TEXT NOT NULL, conversation_id TEXT NOT NULL,
+  turn_json TEXT NOT NULL, PRIMARY KEY(session_id, request_id)
+);
+CREATE TABLE IF NOT EXISTS notebook_items (
+  session_id TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, document_json TEXT NOT NULL,
+  updated_at INTEGER NOT NULL, PRIMARY KEY(session_id, kind, id)
+);
+CREATE TABLE IF NOT EXISTS plan_draft_limits (
+  session_id TEXT PRIMARY KEY, window_start INTEGER NOT NULL, hits INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS exploration_links (
+  session_id TEXT NOT NULL, explore_id TEXT NOT NULL, practice_id TEXT, topic TEXT,
+  PRIMARY KEY(session_id, explore_id)
+);
+`
+
 function decodeConversationTurn(row) {
   if (!row) return null
   return {
     conversationId: row.conversation_id,
     requestId: row.request_id,
     startsConversation: row.starts_conversation === 1,
-    userMessage: JSON.parse(row.user_message_json),
+    userMessage: { ...JSON.parse(row.user_message_json), requestId: row.request_id },
     assistantMessage: JSON.parse(row.assistant_message_json),
   }
 }
@@ -322,6 +340,7 @@ export function createStore(databasePath = defaultDatabasePath()) {
     if (version < 9) db.exec(schemaV9)
     if (version < 10) db.exec(schemaV10)
     if (version < 11) db.exec(schemaV11)
+    db.exec(notebookSchema)
     db.exec('COMMIT')
   } catch (error) {
     try { db.exec('ROLLBACK') } catch {}
@@ -331,6 +350,12 @@ export function createStore(databasePath = defaultDatabasePath()) {
 
   const findExploration = db.prepare('SELECT * FROM explorations WHERE session_id = ? AND id = ?')
   const findRequest = db.prepare('SELECT * FROM explorations WHERE session_id = ? AND request_id = ?')
+  const journalEntry = db.prepare('SELECT entry_json FROM journal_entries WHERE session_id = ? AND entry_id = ?')
+  const findItem = db.prepare('SELECT document_json FROM notebook_items WHERE session_id = ? AND kind = ? AND id = ?')
+  const writeItem = db.prepare(`INSERT INTO notebook_items VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(session_id, kind, id) DO UPDATE SET document_json = excluded.document_json, updated_at = excluded.updated_at`)
+  const findRegeneration = db.prepare('SELECT turn_json FROM conversation_regenerations WHERE session_id = ? AND request_id = ?')
+  const decode = (row, field) => row ? JSON.parse(row[field]) : null
 
   const practiceFields = `p.*, EXISTS(
     SELECT 1 FROM conversation_practices a WHERE a.session_id = p.session_id AND a.id = p.id
@@ -444,12 +469,16 @@ export function createStore(databasePath = defaultDatabasePath()) {
     }
   }
 
-  function enqueueExploration({ id = `exp_${randomUUID()}`, sessionId, requestId, goal, originalAnswerUrl = null, now = Date.now() }) {
+  function enqueueExploration({ id = `exp_${randomUUID()}`, sessionId, requestId, goal, originalAnswerUrl = null, practiceId = null, topic = null, now = Date.now() }) {
     if (requestId) {
       const existing = findRequest.get(sessionId, requestId)
       if (existing) {
         const sameGoal = existing.goal_json === JSON.stringify(goal) && existing.original_answer_url === originalAnswerUrl
-        if (!sameGoal) throw attachCode(new Error('requestId 已用于不同目标。'), 'REQUEST_CONFLICT')
+        const link = db.prepare('SELECT practice_id, topic FROM exploration_links WHERE session_id = ? AND explore_id = ?')
+          .get(sessionId, existing.id)
+        if (!sameGoal || (link?.practice_id ?? null) !== practiceId || (link?.topic ?? null) !== topic) {
+          throw attachCode(new Error('requestId 已用于不同目标。'), 'REQUEST_CONFLICT')
+        }
         return { created: false, record: decodeExploration(existing) }
       }
     }
@@ -459,6 +488,7 @@ export function createStore(databasePath = defaultDatabasePath()) {
       (id, session_id, request_id, goal_json, original_answer_url, status, cards_json, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, 'exploring', '{"user":[],"fox":[]}', ?, ?)`)
       .run(id, sessionId, requestId ?? null, JSON.stringify(goal), originalAnswerUrl, now, now)
+    if (practiceId || topic) db.prepare('INSERT INTO exploration_links VALUES (?, ?, ?, ?)').run(sessionId, id, practiceId, topic)
     return { created: true, record: decodeExploration(findExploration.get(sessionId, id)) }
   }
 
@@ -534,15 +564,15 @@ export function createStore(databasePath = defaultDatabasePath()) {
     listExplorations(sessionId) {
       return db.prepare('SELECT * FROM explorations WHERE session_id = ? ORDER BY created_at DESC').all(sessionId).map(decodeExploration)
     },
-    claimNext({ now = Date.now(), leaseMs = 120_000, maxAttempts = 2, maxQueueAgeMs = 300_000 } = {}) {
+    claimNext({ now = Date.now(), leaseMs = 120_000, maxAttempts = 2, maxQueueAgeMs = 300_000, minimumDelayMs = 0 } = {}) {
       db.exec('BEGIN IMMEDIATE')
       try {
         db.prepare("UPDATE explorations SET status = 'error', error_message = '任务等待过久，请重新开始探索。', updated_at = ? WHERE status = 'exploring' AND lease_token IS NULL AND created_at < ?")
-          .run(now, now - maxQueueAgeMs)
+          .run(now, now - maxQueueAgeMs - minimumDelayMs)
         db.prepare("UPDATE explorations SET status = 'error', error_message = '探索服务中断次数过多，请重新开始。', lease_token = NULL, lease_until = NULL, updated_at = ? WHERE status = 'exploring' AND lease_until <= ? AND attempts >= ?")
           .run(now, now, maxAttempts)
-        const row = db.prepare("SELECT * FROM explorations WHERE status = 'exploring' AND attempts < ? AND (lease_token IS NULL OR lease_until <= ?) ORDER BY created_at ASC LIMIT 1")
-          .get(maxAttempts, now)
+        const row = db.prepare("SELECT * FROM explorations WHERE status = 'exploring' AND (? = 0 OR created_at <= ?) AND attempts < ? AND (lease_token IS NULL OR lease_until <= ?) ORDER BY created_at ASC LIMIT 1")
+          .get(minimumDelayMs, now - minimumDelayMs, maxAttempts, now)
         if (!row) { db.exec('COMMIT'); return null }
         const token = randomUUID()
         db.prepare("UPDATE explorations SET attempts = attempts + 1, lease_token = ?, lease_until = ?, updated_at = ? WHERE id = ? AND status = 'exploring' AND (lease_token IS NULL OR lease_until <= ?)")
@@ -567,13 +597,143 @@ export function createStore(databasePath = defaultDatabasePath()) {
       return Number(result.changes) === 1
     },
     addJournalEntry({ sessionId, entryId = randomUUID(), exploreId = null, entry, now = Date.now() }) {
-      db.prepare('INSERT INTO journal_entries(session_id, entry_id, explore_id, entry_json, created_at) VALUES (?, ?, ?, ?, ?)')
-        .run(sessionId, entryId, exploreId, JSON.stringify(entry), now)
-      return entryId
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        const entryJson = JSON.stringify(entry)
+        const existing = db.prepare('SELECT entry_json, explore_id FROM journal_entries WHERE session_id = ? AND entry_id = ?')
+          .get(sessionId, entryId)
+        if (existing) {
+          if (existing.entry_json !== entryJson || existing.explore_id !== exploreId) {
+            throw attachCode(new Error('entryId 已用于不同手账内容。'), 'REQUEST_CONFLICT')
+          }
+          db.exec('COMMIT')
+          return { entryId, entry: JSON.parse(existing.entry_json), created: false }
+        }
+        db.prepare('INSERT INTO journal_entries(session_id, entry_id, explore_id, entry_json, created_at) VALUES (?, ?, ?, ?, ?)')
+          .run(sessionId, entryId, exploreId, entryJson, now)
+        db.exec('COMMIT')
+        return { entryId, entry, created: true }
+      } catch (error) {
+        try { db.exec('ROLLBACK') } catch {}
+        throw error
+      }
     },
     listJournal(sessionId) {
-      return db.prepare('SELECT entry_json FROM journal_entries WHERE session_id = ? ORDER BY created_at DESC, rowid DESC')
-        .all(sessionId).map(row => JSON.parse(row.entry_json))
+      return db.prepare('SELECT entry_id, entry_json FROM journal_entries WHERE session_id = ? ORDER BY created_at DESC, rowid DESC')
+        .all(sessionId).map(row => ({ ...JSON.parse(row.entry_json), entryId: row.entry_id }))
+    },
+    updateJournalEntry(sessionId, id, patch) {
+      return writeTransaction(() => {
+        const previous = decode(journalEntry.get(sessionId, id), 'entry_json')
+        if (!previous) return null
+        const entry = { ...previous, entryId: id, ...patch }
+        db.prepare('UPDATE journal_entries SET entry_json = ? WHERE session_id = ? AND entry_id = ?')
+          .run(JSON.stringify(entry), sessionId, id)
+        return entry
+      })
+    },
+    deleteJournalEntry(sessionId, id) {
+      return Number(db.prepare('DELETE FROM journal_entries WHERE session_id = ? AND entry_id = ?').run(sessionId, id).changes) === 1
+    },
+    listConversations(sessionId, limit, offset) {
+      return db.prepare(`WITH grouped AS (
+        SELECT conversation_id, COUNT(*) AS turn_count, MIN(position) AS first_position, MAX(position) AS last_position
+        FROM conversation_turns WHERE session_id = ? GROUP BY conversation_id
+      ) SELECT grouped.conversation_id AS conversationId, turn_count AS turnCount,
+        json_extract(first.user_message_json, '$.content') AS opening,
+        json_extract(last.assistant_message_json, '$.conversationTopic.title') AS title,
+        json_extract(last.assistant_message_json, '$.conversationTopic.summary') AS summary,
+        json_extract(last.assistant_message_json, '$.createdAt') AS updatedAt
+        FROM grouped JOIN conversation_turns first ON first.position = first_position
+        JOIN conversation_turns last ON last.position = last_position
+        ORDER BY updatedAt DESC, last_position DESC LIMIT ? OFFSET ?`).all(sessionId, limit, offset).map(row => ({
+        conversationId: row.conversationId, turnCount: row.turnCount, updatedAt: row.updatedAt,
+        title: row.title ?? row.opening.split(/\r?\n/u)[0].slice(0, 28),
+        preview: row.summary ?? row.opening.slice(0, 120),
+      }))
+    },
+    getRegeneration(sessionId, requestId) {
+      return decode(findRegeneration.get(sessionId, requestId), 'turn_json')
+    },
+    replaceConversationReply(sessionId, requestId, turn, previousMessageId) {
+      return writeTransaction(() => {
+        const existing = decode(findRegeneration.get(sessionId, requestId), 'turn_json')
+        if (existing) {
+          if (existing.conversationId !== turn.conversationId) throw attachCode(new Error('requestId 已用于另一段对话。'), 'REQUEST_CONFLICT')
+          return existing
+        }
+        const latest = findRecentTurns.get(sessionId, turn.conversationId, 1)
+        if (decodeConversationTurn(latest)?.assistantMessage.messageId !== previousMessageId) {
+          throw attachCode(new Error('对话已有更新，请刷新后重试。'), 'CONVERSATION_CHANGED')
+        }
+        db.prepare('UPDATE conversation_turns SET assistant_message_json = ? WHERE position = ?')
+          .run(JSON.stringify(turn.assistantMessage), latest.position)
+        db.prepare('INSERT INTO conversation_regenerations VALUES (?, ?, ?, ?)')
+          .run(sessionId, requestId, turn.conversationId, JSON.stringify(turn))
+        return turn
+      })
+    },
+    getNotebookItem(sessionId, kind, id) {
+      return decode(findItem.get(sessionId, kind, id), 'document_json')
+    },
+    listNotebookItems(sessionId, kind) {
+      return db.prepare('SELECT document_json FROM notebook_items WHERE session_id = ? AND kind = ? ORDER BY updated_at DESC, rowid DESC')
+        .all(sessionId, kind).map(row => decode(row, 'document_json'))
+    },
+    changeNotebookItem(sessionId, kind, id, change) {
+      return writeTransaction(() => {
+        const previous = decode(findItem.get(sessionId, kind, id), 'document_json')
+        const result = change(previous)
+        if (result === undefined) return null
+        const { item, journal } = result
+        if (item === null) db.prepare('DELETE FROM notebook_items WHERE session_id = ? AND kind = ? AND id = ?').run(sessionId, kind, id)
+        else if (item !== previous) writeItem.run(sessionId, kind, id, JSON.stringify(item), Date.now())
+        if (journal) db.prepare('INSERT INTO journal_entries VALUES (?, ?, NULL, ?, ?) ON CONFLICT(session_id, entry_id) DO NOTHING')
+          .run(sessionId, journal.entryId, JSON.stringify(journal), Date.now())
+        return result
+      })
+    },
+    consumePlanDraft(sessionId, now) {
+      return writeTransaction(() => {
+        const window = now - now % 60_000
+        db.prepare('DELETE FROM plan_draft_limits WHERE window_start < ?').run(window)
+        const row = db.prepare(`INSERT INTO plan_draft_limits VALUES (?, ?, 1)
+          ON CONFLICT(session_id) DO UPDATE SET hits = hits + 1 RETURNING hits`).get(sessionId, window)
+        return row.hits <= 8
+      })
+    },
+    listExplorationLinks(sessionId) {
+      return db.prepare('SELECT explore_id AS exploreId, practice_id AS practiceId, topic FROM exploration_links WHERE session_id = ?').all(sessionId)
+    },
+    getConversationTurn(sessionId, requestId) {
+      return decodeConversationTurn(findTurn.get(sessionId, requestId))
+    },
+    listConversationTurns(sessionId, conversationId, limit = -1) {
+      return findRecentTurns.all(sessionId, conversationId, limit).reverse().map(decodeConversationTurn)
+    },
+    appendConversationTurn({ sessionId, previousMessageId, turn }) {
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        const existing = decodeConversationTurn(findTurn.get(sessionId, turn.requestId))
+        if (existing) {
+          db.exec('COMMIT')
+          return existing
+        }
+        const latest = decodeConversationTurn(findRecentTurns.get(sessionId, turn.conversationId, 1))
+        if ((latest?.assistantMessage.messageId ?? null) !== previousMessageId) {
+          throw attachCode(new Error('对话已有新的回复，请刷新对话后重试。'), 'CONVERSATION_CHANGED')
+        }
+        db.prepare(`INSERT INTO conversation_turns
+          (session_id, conversation_id, request_id, starts_conversation, user_message_json, assistant_message_json)
+          VALUES (?, ?, ?, ?, ?, ?)`)
+          .run(sessionId, turn.conversationId, turn.requestId, Number(turn.startsConversation),
+            JSON.stringify(turn.userMessage), JSON.stringify(turn.assistantMessage))
+        db.exec('COMMIT')
+        return turn
+      } catch (error) {
+        try { db.exec('ROLLBACK') } catch {}
+        throw error
+      }
     },
     getAgentSummary(sessionId, conversationId) {
       const row = readSummary.get(sessionId, conversationId)
