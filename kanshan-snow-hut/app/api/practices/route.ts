@@ -1,3 +1,4 @@
+import { createPractice, listPractices } from "@/lib/practice-api";
 import { attachSessionHeaders, getAnonymousSession } from "@/lib/anonymous-session";
 import { apiFailure, apiSuccess, isRecord, type ApiErrorCode } from "@/lib/api-response";
 import { parsePractice, practiceId, practiceRevision } from "@/lib/practice";
@@ -54,9 +55,8 @@ async function withSession(request: Request, action: (id: string) => Response | 
   return attachSessionHeaders(response, session);
 }
 
-export function GET(request: Request) {
-  return withSession(request, id => apiSuccess({ practices: store.listPractices(id) }));
-}
+export const GET = listPractices;
+export const POST = createPractice;
 
 export function PUT(request: Request) {
   return withSession(request, async id => {

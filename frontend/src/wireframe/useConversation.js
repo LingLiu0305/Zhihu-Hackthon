@@ -50,12 +50,12 @@ export default function useConversation(enabled, mode = USE_MOCK ? 'demo' : 'liv
   const demo = mode === 'demo'
   const storageKey = 'snowhouse-1205-conversation-' + mode
   const [stored, write, storageError] = useStoredState(storageKey, {})
-  const thread = stored[slot] ?? empty
+  const thread = stored[slot] ?? (slot === 'default' && Array.isArray(stored.messages) ? stored : empty)
   const threadRef = useRef(thread)
   threadRef.current = thread
   const update = useCallback(change => write(previous => ({
-    ...previous,
-    [slot]: change(previous[slot] ?? empty),
+    ...(Array.isArray(previous.messages) ? { default: previous } : previous),
+    [slot]: change(previous[slot] ?? (slot === 'default' && Array.isArray(previous.messages) ? previous : empty)),
   }), true), [slot, write])
   const [status, setStatus] = useState(initialStatus)
   const [attempt, setAttempt] = useState(0)

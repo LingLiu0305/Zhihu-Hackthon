@@ -3,7 +3,6 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { createStore } from '../lib/store.mjs'
 
@@ -21,23 +20,14 @@ const dbPath = join(temp, 'test.sqlite')
 process.env.KANSHAN_DB_PATH = dbPath
 process.env.ZHIHU_ACCESS_SECRET = 'test-secret'
 process.env.ZHIHU_ZHIDA_MODEL = 'zhida-fast-1p5'
-process.env.KANSHAN_CARD_MODEL_API_KEY = 'test-model-key'
-process.env.KANSHAN_CARD_MODEL_BASE_URL = 'https://agent-model.example/v1'
-process.env.KANSHAN_CARD_MODEL_ID = 'test-model'
 let handlers
-let routeStore
 test.before(async () => {
   handlers = await import('../app/api/conversation/route.ts').catch(error => {
     if (error.code === 'ERR_MODULE_NOT_FOUND' && error.url?.endsWith('/api/conversation/route.ts')) return null
     throw error
   })
-  ;({ store: routeStore } = await import('../lib/store-instance.mjs'))
 })
-test.after(async () => {
-  // All handlers are awaited by their tests; close the route singleton before removing its database.
-  routeStore?.close()
-  rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-})
+test.after(() => rmSync(temp, { recursive: true, force: true }))
 
 function request(body, { cookie, conversationId } = {}) {
   const url = new URL('http://localhost/api/conversation')
@@ -73,6 +63,7 @@ test('first message starts a session-owned conversation and follow-up includes b
   const first = await data(await handlers.POST(request({ requestId: 'first', content: '我想聊蓝色。' }, { cookie })))
   assert.ok(first.conversationId)
   assert.equal(first.userMessage.role, 'user')
+  assert.equal(first.userMessage.requestId, 'first')
   assert.equal(first.assistantMessage.role, 'assistant')
   assert.notEqual(first.userMessage.messageId, first.assistantMessage.messageId)
   assert.ok(Number.isFinite(Date.parse(first.assistantMessage.createdAt)))
@@ -90,6 +81,7 @@ test('first message starts a session-owned conversation and follow-up includes b
 
   const restored = await data(await handlers.GET(request(null, { cookie, conversationId: first.conversationId })))
   assert.deepEqual(restored.messages, [first.userMessage, first.assistantMessage, second.userMessage, second.assistantMessage])
+  assert.deepEqual(restored.messages.filter(message => message.role === 'user').map(message => message.requestId), ['first', 'second'])
   const reopened = createStore(dbPath)
   try {
     assert.equal(reopened.listConversationTurns(cookie.split('=')[1], first.conversationId).length, 2)
@@ -147,819 +139,525 @@ test('concurrent follow-ups do not commit replies based on stale history', async
   assert.equal(history.messages.at(-1).content, '先回复 A。')
 })
 
-test('Agent looks up external knowledge and persists only citations from the search response', async t => {
-  process.env.KANSHAN_AGENT_ENABLED = 'true'
-  t.after(() => delete process.env.KANSHAN_AGENT_ENABLED)
+test('history and regenerated replies use the same session and retry safely', async t => {
   const cookie = await sessionCookie()
-  const sourceUrl = 'https://www.zhihu.com/question/42/answer/81'
-  t.mock.method(globalThis, 'fetch', async (url, options) => {
-    if (String(url).includes('zhihu_search')) {
-      assert.equal(new URL(url).searchParams.get('Query'), '学习 主动回忆')
-      return Response.json({ Code: 0, Data: { Items: [
-        { Title: '主动回忆的经验', Url: sourceUrl, ContentText: '闭卷回忆，再核对原文。' },
-        { Title: '间隔复习的经验', Url: 'https://www.zhihu.com/question/43/answer/82', ContentText: '隔一段时间复习。' },
-      ] } })
-    }
-    const { messages } = JSON.parse(options.body)
-    if (messages[0].content.includes('提取长期记忆')) return modelReply('{"memories":[]}')
-    if (messages[0].content.includes('检索决策')) {
-      return modelReply(JSON.stringify({ query: '学习 主动回忆', memories: [] }))
-    }
-    assert.match(JSON.stringify(messages), /闭卷回忆/)
-    return modelReply(JSON.stringify({ answer: '可以先试闭卷回忆。', sourceNumbers: [1, 2, 99], sourceUses: [
-      { number: 1, advice: '可以先试闭卷回忆。', quote: '闭卷回忆，再核对原文。' },
-      { number: 2, advice: '可以先试闭卷回忆。', quote: '这句是编造的' },
-      { number: 99, advice: '可以先试闭卷回忆。', quote: '不可用的编号' },
-    ] }))
-  })
-
-  const reply = await data(await handlers.POST(request({ requestId: 'agent-source', content: '如何提高学习效率？' }, { cookie })))
-  const [used, other] = reply.assistantMessage.sources
-  assert.equal(reply.assistantMessage.sources.length, 2)
-  assert.equal(used.url, sourceUrl)
-  assert.deepEqual(used.attribution, { advice: '可以先试闭卷回忆。', quote: '闭卷回忆，再核对原文。' })
-  assert.equal(other.attribution, undefined)
-  assert.equal(reply.assistantMessage.content, "可以先试闭卷回忆。")
-  const restored = await data(await handlers.GET(request(null, { cookie, conversationId: reply.conversationId })))
-  assert.deepEqual(restored.messages[1].sources, reply.assistantMessage.sources)
+  const ai = t.mock.method(globalThis, 'fetch', async () => modelReply('回复 ' + ai.mock.callCount()))
+  const original = await data(await handlers.POST(request({ requestId: 'history-one', content: '如何安排阅读？' }, { cookie })))
+  const histories = await import('../app/api/conversations/route.ts')
+  const regenerate = await import('../app/api/conversation/regenerate/route.ts')
+  assert.equal((await data(histories.GET(request(undefined, { cookie })))).conversations[0].conversationId, original.conversationId)
+  assert.deepEqual((await data(histories.GET(request(undefined, { cookie: await sessionCookie() })))).conversations, [])
+  const body = { conversationId: original.conversationId, requestId: 'regenerate-one' }
+  const updated = await data(await regenerate.POST(request(body, { cookie })))
+  assert.equal(updated.userMessage.messageId, original.userMessage.messageId)
+  assert.notEqual(updated.assistantMessage.messageId, original.assistantMessage.messageId)
+  assert.deepEqual(await data(await regenerate.POST(request(body, { cookie }))), updated)
+  assert.equal(ai.mock.callCount(), 2)
+  assert.equal((await data(handlers.GET(request(undefined, { cookie, conversationId: original.conversationId })))).messages[1].messageId, updated.assistantMessage.messageId)
 })
 
-test('Agent persists user-stated memory and reuses it across conversations with the same cookie', async t => {
-  process.env.KANSHAN_AGENT_ENABLED = 'true'
-  t.after(() => delete process.env.KANSHAN_AGENT_ENABLED)
-  const a = await sessionCookie()
-  const b = await sessionCookie()
-  const evidence = '25分钟对我来说太长了'
-  const plans = []
-  t.mock.method(globalThis, 'fetch', async (_url, options) => {
-    const { messages } = JSON.parse(options.body)
-    const input = JSON.parse(messages[1].content)
-    if (messages[0].content.includes('检索决策')) {
-      plans.push(input)
-      return modelReply(JSON.stringify({ query: null, memoryNumbers: input.content.startsWith('要考试') ? [1] : [] }))
-    }
-    if (messages[0].content.includes('提取长期记忆')) {
-      return modelReply(JSON.stringify({
-        memories: input.content.includes(evidence) ? [
-          { type: 'feedback', topic: '学习效率', key: '专注时长', evidence },
-          { type: 'preference', topic: '运动', key: '偏好', evidence: '我喜欢游泳' },
-        ] : [],
-      }))
-    }
-    if (input.content.startsWith('要考试') && input.memories.length) {
-      return modelReply(JSON.stringify({ answer: '可以先试一段短于25分钟的复习。', sourceNumbers: [] }))
-    }
-    return modelReply(JSON.stringify({ answer: '我们可以试一个小步骤。', sourceNumbers: [] }))
-  })
-
-  const first = await data(await handlers.POST(request({ requestId: 'memory', content: `我试过番茄工作法，${evidence}。` }, { cookie: a })))
-  const reopened = createStore(dbPath)
-  try {
-    const memories = reopened.listAgentMemories(a.split('=')[1])
-    assert.equal(memories.length, 1)
-    assert.equal(memories[0].content, evidence)
-    assert.equal(memories[0].sourceMessageId, first.userMessage.messageId)
-  } finally {
-    reopened.close()
-  }
-  for (const cookie of [a, b]) {
-    const fresh = await data(await handlers.POST(request({ requestId: 'exam', content: '要考试了，帮我做个复习计划。' }, { cookie })))
-    assert.notEqual(fresh.conversationId, first.conversationId)
-    assert.equal(fresh.assistantMessage.content.includes('短于25分钟'), cookie === a)
-  }
-  assert.deepEqual(plans.at(-1).memories, [])
-})
-
-test('Agent rolls older turns into a summary while preserving the complete conversation', async t => {
-  process.env.KANSHAN_AGENT_ENABLED = 'true'
-  t.after(() => delete process.env.KANSHAN_AGENT_ENABLED)
-  const cookie = await sessionCookie()
-  let summaryCalls = 0
-  let lastInput
-  t.mock.method(globalThis, 'fetch', async (_url, options) => {
-    const { messages } = JSON.parse(options.body)
-    const input = JSON.parse(messages[1].content)
-    if (messages[0].content.includes('提取长期记忆')) return modelReply('{"memories":[]}')
-    if (messages[0].content.includes('滚动摘要')) {
-      summaryCalls++
-      assert.equal(input.messages.length, 8)
-      return modelReply(JSON.stringify({
-        goal: '准备蓝色手账', discussed: '', attempts: '', feedback: '', openQuestions: '', nextSteps: '',
-      }))
-    }
-    if (messages[0].content.includes('检索决策')) {
-      return modelReply(JSON.stringify({ query: null, memoryNumbers: [], memories: [] }))
-    }
-    lastInput = input
-    return modelReply(JSON.stringify({ answer: '收到。', sourceNumbers: [] }))
-  })
-  let conversationId
-  for (let index = 1; index <= 9; index++) {
-    const turn = await data(await handlers.POST(request({
-      requestId: `summary-${index}`, content: `第 ${index} 轮，蓝色手账。`, conversationId,
-    }, { cookie })))
-    conversationId = turn.conversationId
-  }
-  assert.equal(summaryCalls, 1)
-  assert.equal(lastInput.summary.goal, '准备蓝色手账')
-  assert.equal(lastInput.context.length, 10)
-  assert.equal((await data(await handlers.GET(request(null, { cookie, conversationId })))).messages.length, 18)
-})
-
-test('Agent retains successful replies when search or memory writes fail', async t => {
-  process.env.KANSHAN_AGENT_ENABLED = 'true'
-  t.after(() => delete process.env.KANSHAN_AGENT_ENABLED)
-  const cookie = await sessionCookie()
-  const warn = t.mock.method(console, 'warn', () => {})
-  t.mock.method(routeStore, 'saveAgentMemories', () => { throw new Error('sqlite unavailable') })
-  t.mock.method(globalThis, 'fetch', async (url, options) => {
-    if (String(url).includes('zhihu_search')) return new Response(null, { status: 503 })
-    const { messages } = JSON.parse(options.body)
-    if (messages[0].content.includes('提取长期记忆')) return modelReply('{"memories":[]}')
-    if (messages[0].content.includes('检索决策')) {
-      return modelReply(JSON.stringify({ query: '复习计划', memories: [] }))
-    }
-    return modelReply(JSON.stringify({ answer: '一般可先做自测。https://www.zhihu.com/question/999', sourceNumbers: [1] }))
-  })
-  const turn = await data(await handlers.POST(request({ requestId: 'degraded', content: '怎么复习？' }, { cookie })))
-  assert.deepEqual(turn.assistantMessage.sources, [])
-  assert.match(turn.assistantMessage.content, /检索暂时不可用/)
-  assert.doesNotMatch(turn.assistantMessage.content, /zhihu\.com/)
-  assert.equal(warn.mock.callCount(), 1)
-  assert.equal((await data(await handlers.GET(request(null, { cookie, conversationId: turn.conversationId })))).messages.length, 2)
-})
-
-test('Agent allows scoped correction and clearing of long-term memories', async t => {
-  process.env.KANSHAN_AGENT_ENABLED = 'true'
-  t.after(() => delete process.env.KANSHAN_AGENT_ENABLED)
-  const cookie = await sessionCookie()
-  const other = await sessionCookie()
-  const memoryRoute = await import('../app/api/conversation/memory/route.ts')
-  t.mock.method(globalThis, 'fetch', async (_url, options) => {
-    const { messages } = JSON.parse(options.body)
-    const input = JSON.parse(messages[1].content)
-    if (messages[0].content.includes('检索决策')) return modelReply('{"query":null,"memoryNumbers":[]}')
-    if (messages[0].content.includes('提取长期记忆')) {
-      return modelReply(JSON.stringify({ memories: [
-        { type: 'feedback', topic: '学习', key: '专注', evidence: input.content,
-          ...(input.content.includes('30分钟') && input.memories.length ? { replacesNumber: 1 } : {}) },
-      ] }))
-    }
-    return modelReply(JSON.stringify({ answer: '收到。', sourceNumbers: [] }))
-  })
-  for (const [requestId, content] of [
-    ['old', '番茄工作法25分钟对我太长。'],
-    ['new', '我现在可以专注30分钟了。'],
-    ['repeat', '我现在可以专注30分钟了。'],
-  ]) await data(await handlers.POST(request({ requestId, content }, { cookie })))
-  const req = (method, value) => new Request('http://localhost/api/conversation/memory', {
-    method, headers: { cookie: value },
-  })
-  const list = await data(memoryRoute.GET(req('GET', cookie)))
-  assert.equal(list.memories.length, 1)
-  assert.equal(list.memories[0].content, '我现在可以专注30分钟了。')
-  assert.equal((await data(memoryRoute.DELETE(req('DELETE', other)))).deleted, 0)
-  assert.equal((await data(memoryRoute.DELETE(req('DELETE', cookie)))).deleted, 1)
-  assert.deepEqual((await data(memoryRoute.GET(req('GET', cookie)))).memories, [])
-})
-
-test('Agent model timeout keeps a retryable pending user message without exposing a partial turn', async t => {
-  process.env.KANSHAN_AGENT_ENABLED = 'true'
-  t.after(() => delete process.env.KANSHAN_AGENT_ENABLED)
+test('streams provider deltas and persists only the authoritative complete reply', async t => {
   const cookie = await sessionCookie()
   const model = t.mock.method(globalThis, 'fetch', async (_url, options) => {
-    const { messages } = JSON.parse(options.body)
-    if (messages[0].content.includes('检索决策')) return modelReply('{"query":null,"memoryNumbers":[]}')
-    if (messages[0].content.includes('提取长期记忆')) return modelReply('{"memories":[]}')
-    return modelReply('{"answer":"现在可以继续聊。","sourceNumbers":[]}')
+    assert.equal(JSON.parse(options.body).stream, true)
+    return new Response([
+      'data: {"choices":[{"delta":{"content":"先读"}}]}',
+      'data: {"choices":[{"delta":{"content":"两页。"}}]}',
+      'data: [DONE]',
+    ].join('\n\n'), { headers: { 'Content-Type': 'text/event-stream' } })
   })
-  const first = await data(await handlers.POST(request({ requestId: 'seed', content: '你好' }, { cookie })))
-  const body = { requestId: 'timeout', conversationId: first.conversationId, content: '我们继续聊。' }
-  model.mock.mockImplementationOnce(async () => { throw new DOMException('timed out', 'TimeoutError') })
-  const timedOut = await handlers.POST(request(body, { cookie }))
-  assert.equal(timedOut.status, 504)
-  assert.equal((await timedOut.json()).error.code, 'RETRIEVE_FAILED')
-  const historyRequest = () => request(null, { cookie, conversationId: first.conversationId })
-  assert.equal((await data(await handlers.GET(historyRequest()))).messages.length, 2)
-  assert.equal((await handlers.POST(request({ ...body, content: '不同内容' }, { cookie }))).status, 409)
-  const retried = await data(await handlers.POST(request(body, { cookie })))
-  assert.equal((await data(await handlers.GET(historyRequest()))).messages.at(-1).messageId, retried.assistantMessage.messageId)
-})
-
-test('Agent diagnostics require an explicit header and are excluded in production', async t => {
-  const oldMode = process.env.NODE_ENV
-  process.env.KANSHAN_AGENT_ENABLED = 'true'
-  t.after(() => {
-    delete process.env.KANSHAN_AGENT_ENABLED
-    if (oldMode === undefined) delete process.env.NODE_ENV
-    else process.env.NODE_ENV = oldMode
-  })
-  const cookie = await sessionCookie()
-  t.mock.method(globalThis, 'fetch', async (_url, options) => {
-    const { messages } = JSON.parse(options.body)
-    if (messages[0].content.includes('检索决策')) return modelReply('{"query":null,"memoryNumbers":[]}')
-    return modelReply('{"answer":"你好。","sourceNumbers":[]}')
-  })
-  for (const mode of ['development', 'production']) {
-    process.env.NODE_ENV = mode
-    const req = request({ requestId: mode, content: '你好' }, { cookie })
-    req.headers.set('X-Kanshan-Agent-Debug', '1')
-    const result = await data(await handlers.POST(req))
-    if (mode === 'production') assert.equal(result.debug, undefined)
-    else {
-      assert.equal(result.debug.retrieval, 'skipped')
-      assert.equal(result.debug.memoryUpdateFailed, false)
-      assert.notEqual(result.debug.userLabel, cookie.split('=')[1])
-    }
-  }
-})
-
-test('Agent returns and restores a compact plan card and includes its steps in follow-up context', async t => {
-  process.env.KANSHAN_AGENT_ENABLED = 'true'
-  t.after(() => delete process.env.KANSHAN_AGENT_ENABLED)
-  const cookie = await sessionCookie()
-  const plan = {
-    title: '考前复习计划', timing: '每天 40 分钟', followUp: '你考哪门科目？',
-    sections: [
-      { title: '每日安排', steps: [{ label: '闭卷回忆', detail: '先写出三个知识点。' }, { label: '核对', detail: '标出遗漏和错题。' }] },
-    ],
-  }
-  let answerContext
-  t.mock.method(globalThis, 'fetch', async (_url, options) => {
-    const { messages } = JSON.parse(options.body)
-    if (messages[0].content.includes('检索决策')) return modelReply('{"query":null,"memoryNumbers":[]}')
-    if (messages[0].content.includes('提取长期记忆')) return modelReply('{"memories":[]}')
-    answerContext = JSON.parse(messages[1].content).context
-    return modelReply(JSON.stringify({ answer: '从这套节奏开始。', sourceNumbers: [], plan }))
-  })
-  const first = await data(await handlers.POST(request({ requestId: 'card', content: '排一个复习计划。' }, { cookie })))
-  assert.deepEqual(first.assistantMessage.plan, plan)
-  assert.equal(first.assistantMessage.content, '从这套节奏开始。')
-  const restored = await data(await handlers.GET(request(null, { cookie, conversationId: first.conversationId })))
-  assert.deepEqual(restored.messages[1].plan, plan)
-  await data(await handlers.POST(request({ requestId: 'card-details', content: '第二步怎么做？', conversationId: first.conversationId }, { cookie })))
-  assert.match(answerContext.at(-1).content, /标出遗漏和错题/)
-})
-
-test('starting a practice from a saved chat plan is idempotent and scoped to its owner', async t => {
-  process.env.KANSHAN_AGENT_ENABLED = 'true'
-  t.after(() => delete process.env.KANSHAN_AGENT_ENABLED)
-  const cookie = await sessionCookie()
-  const other = await sessionCookie()
-  const routes = await import('../app/api/conversation/practice/route.ts')
-  const plan = { title: '复习错题', timing: '每天20分钟', followUp: '', sections: [
-    { title: '每天', steps: [{ label: '回忆', detail: '先复述昨天的三个知识点。' }] },
-  ] }
-  t.mock.method(globalThis, 'fetch', async (_url, options) => {
-    const { messages } = JSON.parse(options.body)
-    if (messages[0].content.includes('检索决策')) return modelReply('{"query":null,"memoryNumbers":[]}')
-    if (messages[0].content.includes('提取长期记忆')) return modelReply('{"memories":[]}')
-    return modelReply(JSON.stringify({ answer: '可以开始了。', sourceNumbers: [], plan }))
-  })
-  const turn = await data(await handlers.POST(request({ requestId: 'practice-plan', content: '帮我列一个复习计划。' }, { cookie })))
-  const body = { conversationId: turn.conversationId, messageId: turn.assistantMessage.messageId, firstAction: '闭卷写出两个知识点。', title: '客户端标题' }
-  const req = (method, identity, value, query = '') => new Request('http://localhost/api/conversation/practice' + query, {
-    method, headers: { cookie: identity, 'Content-Type': 'application/json' }, body: value && JSON.stringify(value),
-  })
-  assert.equal((await routes.POST(req('POST', other, body))).status, 404)
-  const started = await data(await routes.POST(req('POST', cookie, body)))
-  assert.equal(started.practice.title, plan.title)
-  assert.equal(started.practice.firstAction, body.firstAction)
-  assert.equal((await data(await routes.POST(req('POST', cookie, body)))).practice.id, started.practice.id)
-  assert.equal((await data(routes.GET(req('GET', cookie)))).practices.length, 1)
-  assert.deepEqual((await data(routes.GET(req('GET', other)))).practices, [])
-  const query = `?id=${started.practice.id}`
-  assert.equal(routes.GET(req('GET', other, null, query)).status, 404)
-  const feedback = { id: started.practice.id, feedback: '顺利写出了两条。' }
-  assert.equal((await routes.PATCH(req('PATCH', other, feedback))).status, 404)
-  await data(await routes.PATCH(req('PATCH', cookie, feedback)))
-  assert.equal((await data(routes.GET(req('GET', cookie, null, query)))).practice.feedback, feedback.feedback)
-  const reopened = createStore(dbPath)
-  try {
-    assert.equal(reopened.getConversationPractice(cookie.split('=')[1], started.practice.id).feedback, feedback.feedback)
-  } finally { reopened.close() }
-})
-
-test('practice feedback is reviewed, confirmed into a single private journal entry, and protected from stale edits', async t => {
-  const cookie = await sessionCookie()
-  const foreign = await sessionCookie()
-  const sessionId = cookie.split('=')[1]
-  const practiceRoutes = await import('../app/api/conversation/practice/route.ts')
-  const reviews = await import('../app/api/conversation/practice/review/route.ts')
-  const journal = await import('../app/api/journal/route.ts')
-  const conversationId = 'conv_practice_review'
-  const messageId = 'review-message'
-  routeStore.appendConversationTurn({ sessionId, previousMessageId: null, turn: {
-    conversationId, requestId: 'review-seed', startsConversation: true,
-    userMessage: { messageId: 'review-user', role: 'user', content: '我想复习。' },
-    assistantMessage: { messageId, role: 'assistant', content: '先试闭卷回忆。' },
-  } })
-  const make = (path, method, value, identity = cookie) => new Request('http://localhost/api/' + path, {
-    method, headers: { cookie: identity, 'Content-Type': 'application/json' },
-    body: value && JSON.stringify(value),
-  })
-  const requestPractice = (method, body) => make('conversation/practice', method, body)
-  const reviewRequest = (method, body, identity) => make('conversation/practice/review', method, body, identity)
-  const { practice } = await data(await practiceRoutes.POST(requestPractice('POST', {
-    conversationId, messageId, title: '闭卷复习', firstAction: '默写三个要点。',
-  })))
-  const { id } = practice
-  const model = t.mock.method(globalThis, 'fetch', async (_url, options) => {
-    const { messages } = JSON.parse(options.body)
-    assert.match(messages[1].content, /只记住两个要点/)
-    assert.match(messages[1].content, /默写三个要点/)
-    return modelReply('{"analysis":"闭卷回忆找到了遗漏。","next":"补写遗漏的一个要点。"}')
-  })
-  assert.equal((await reviews.POST(reviewRequest('POST', { id }))).status, 409)
-  await data(await practiceRoutes.PATCH(requestPractice('PATCH', { id, feedback: '只记住两个要点。' })))
-  assert.equal((await reviews.POST(reviewRequest('POST', { id }, foreign))).status, 404)
-  const reviewed = await data(await reviews.POST(reviewRequest('POST', { id })))
-  assert.equal(reviewed.practice.review.next, '补写遗漏的一个要点。')
-  assert.deepEqual((await data(await reviews.POST(reviewRequest('POST', { id })))).practice.review, reviewed.practice.review)
+  const input = { requestId: 'stream-case', content: '怎么开始读书？' }
+  const headers = { cookie, Accept: 'text/event-stream', 'Content-Type': 'application/json' }
+  const response = await handlers.POST(new Request('http://localhost/api/conversation', { method: 'POST', headers, body: JSON.stringify(input) }))
+  const frames = (await response.text()).trim().split('\n\n').map(frame => JSON.parse(frame.split('\n')[1].slice(6)))
+  assert.deepEqual(frames.filter(frame => frame.type === 'delta').map(frame => frame.delta), ['先读', '两页。'])
+  assert.equal(frames.at(-1).type, 'done')
+  assert.equal(frames.at(-1).assistantMessage.content, '先读两页。')
+  assert.equal((await data(await handlers.POST(request(input, { cookie })))).assistantMessage.messageId, frames.at(-1).assistantMessage.messageId)
   assert.equal(model.mock.callCount(), 1)
-  assert.deepEqual((await data(await journal.GET(make('journal', 'GET')))).history, [])
-  const edits = { id, feedbackRevision: reviewed.practice.feedbackRevision, analysis: '已经找到没记住的部分。', next: '明天重写遗漏的要点。' }
-  assert.equal((await reviews.PUT(reviewRequest('PUT', edits, foreign))).status, 404)
-  const first = await data(await reviews.PUT(reviewRequest('PUT', edits)))
-  const duplicate = await data(await reviews.PUT(reviewRequest('PUT', edits)))
-  assert.deepEqual(first.entry, duplicate.entry)
-  const { history } = await data(await journal.GET(make('journal', 'GET')))
-  assert.equal(history.length, 1)
-  assert.equal(history[0].next, edits.next)
-  assert.equal(history[0].tried, '只记住两个要点。')
-  assert.equal(history[0].practiceId, id)
-  assert.deepEqual((await data(await journal.GET(make('journal', 'GET', null, foreign)))).history, [])
-  await data(await practiceRoutes.PATCH(requestPractice('PATCH', { id, feedback: '第二次三个都写对了。' })))
-  assert.equal((await reviews.PUT(reviewRequest('PUT', edits))).status, 409)
-  assert.equal((await data(await journal.GET(make('journal', 'GET')))).history[0].tried, '只记住两个要点。')
 })
 
-test('practice exploration reuses the worker queue and persists only used knowledge card sources', async t => {
+test('plan draft validates stages and applies the session rate limit without a fake stage', async t => {
   const cookie = await sessionCookie()
-  const other = await sessionCookie()
-  const sessionId = cookie.split('=')[1]
-  const practices = await import('../app/api/conversation/practice/route.ts')
-  const exploration = await import('../app/api/conversation/practice/explore/route.ts')
-  const reviews = await import('../app/api/conversation/practice/review/route.ts')
-  const journal = await import('../app/api/journal/route.ts')
-  const conversationId = 'conv_exploration_practice'
-  const messageId = 'exploration-practice-message'
-  routeStore.appendConversationTurn({ sessionId, previousMessageId: null, turn: {
-    conversationId, requestId: 'exploration-practice-seed', startsConversation: true,
-    userMessage: { messageId: 'exploration-practice-user', role: 'user', content: '想试试主动回忆。' },
-    assistantMessage: { messageId, role: 'assistant', content: '先闭卷写要点。' },
-  } })
-  const make = (path, method, value, identity = cookie) => new Request('http://localhost/api/' + path, {
-    method, headers: { cookie: identity, 'Content-Type': 'application/json' }, body: value && JSON.stringify(value),
-  })
-  const prefix = 'conversation/practice'
-  const { practice } = await data(await practices.POST(make(prefix, 'POST', {
-    conversationId, messageId, title: '主动回忆', firstAction: '默写三个要点。',
-  })))
-  const { id } = practice
-  await data(await practices.PATCH(make(prefix, 'PATCH', { id, feedback: '我只记住了两个要点。' })))
-  const explore = (method, body, identity) => make(prefix + '/explore', method, { id, ...body }, identity)
-  assert.equal((await exploration.POST(explore('POST', { topic: '主动回忆 复习' }, other))).status, 404)
-  const started = await data(await exploration.POST(explore('POST', { topic: '主动回忆 复习' })))
-  const repeated = await data(await exploration.POST(explore('POST', { topic: '主动回忆 复习' })))
-  assert.equal(repeated.practice.exploreId, started.practice.exploreId)
-  const exploreId = started.practice.exploreId
-  const queued = routeStore.getExploration(sessionId, exploreId)
-  assert.equal(queued.status, 'exploring')
-  assert.equal(queued.goal.question, '主动回忆 复习')
-  assert.doesNotMatch(JSON.stringify(queued.goal), /只记住|默写三个/)
-
-  const cards = [
-    { id: 'used', title: '主动回忆练习', summary: '先闭卷回忆，再核对遗漏。', condition: '有笔记', reason: '便于自检', sourceUrl: 'https://www.zhihu.com/question/42/answer/81', demo: false },
-    { id: 'unused', title: '间隔安排', summary: '间隔两天再复习。', condition: '', reason: '', sourceUrl: 'https://zhuanlan.zhihu.com/p/456', demo: false },
+  t.mock.method(Date, 'now', () => 1796702400000)
+  const drafts = await import('../app/api/plan-draft/route.ts')
+  const stages = [
+    { name: '第一周', goal: '尝试', action: '每天读一页', period: '一周' },
+    { name: '第二周', goal: '稳定', action: '每天读两页', period: '一周' },
   ]
-  const leased = routeStore.claimNext()
-  assert.equal(leased.id, exploreId)
-  assert.equal(routeStore.finishExploration({ id: exploreId, leaseToken: leased.leaseToken, cards, cardMode: 'model' }), true)
-  assert.equal((await exploration.PUT(explore('PUT', { exploreId, selectedCardIds: ['outside'] }))).status, 400)
-  const unrelated = routeStore.createExploration({ sessionId, goal: { question: '别的目标', intent: '独立探索' } }).record
-  assert.equal((await exploration.PUT(explore('PUT', { exploreId: unrelated.id, selectedCardIds: [] }))).status, 400)
-  const picked = await data(await exploration.PUT(explore('PUT', { exploreId, selectedCardIds: ['used', 'unused'] })))
-  assert.deepEqual(new Set(picked.practice.selectedCardIds), new Set(['used', 'unused']))
-
-  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+  let valid = true
+  const model = t.mock.method(globalThis, 'fetch', async (_url, options) => {
     const { messages } = JSON.parse(options.body)
-    assert.match(messages[1].content, /核对遗漏/)
-    return modelReply('{"analysis":"回忆找出了一个遗漏。","next":"先复述，再用笔记核对。","usedCardIds":["used","outside"]}')
-  })
-  const review = await data(await reviews.POST(make(prefix + '/review', 'POST', { id })))
-  assert.deepEqual(review.practice.review.sources.map(source => source.url), [cards[0].sourceUrl])
-  const { entry } = await data(await reviews.PUT(make(prefix + '/review', 'PUT', {
-    id, feedbackRevision: review.practice.feedbackRevision, analysis: '已找到一个遗漏。', next: '用笔记核对。',
-    sources: [{ title: '伪造来源', url: 'https://www.zhihu.com/question/999' }],
-  })))
-  assert.deepEqual(entry.sources, review.practice.review.sources)
-  assert.deepEqual((await data(await journal.GET(make('journal', 'GET')))).history[0].sources, entry.sources)
-  const cleared = await data(await exploration.PUT(explore('PUT', { exploreId, selectedCardIds: [] })))
-  assert.equal(cleared.practice.review, null)
-  assert.notEqual(cleared.practice.feedbackRevision, review.practice.feedbackRevision)
-})
-
-test('a confirmed journal starts one linked round, keeps the previous snapshot and supplies it to review', async t => {
-  const cookie = await sessionCookie()
-  const foreign = await sessionCookie()
-  const sessionId = cookie.split('=')[1]
-  const routes = await import('../app/api/conversation/practice/route.ts')
-  const reviews = await import('../app/api/conversation/practice/review/route.ts')
-  const journal = await import('../app/api/journal/route.ts')
-  const conversationId = 'conv_followup'
-  const messageId = 'followup-assistant'
-  routeStore.appendConversationTurn({ sessionId, previousMessageId: null, turn: {
-    conversationId, requestId: 'followup-seed', startsConversation: true,
-    userMessage: { messageId: 'followup-user', role: 'user', content: '想整理书桌。' },
-    assistantMessage: { messageId, role: 'assistant', content: '先收起三件不常用物品。' },
-  } })
-  const make = (path, method, body, identity = cookie) => new Request('http://localhost/api/' + path, {
-    method, headers: { cookie: identity, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body),
-  })
-  const path = 'conversation/practice'
-  const { practice: first } = await data(await routes.POST(make(path, 'POST', {
-    conversationId, messageId, title: '整理书桌', firstAction: '收走三件不常用物品。',
-  })))
-  const body = { previousPracticeId: first.id, firstAction: '给三件常用物品各留一个固定位置。' }
-  assert.equal((await routes.POST(make(path, 'POST', body))).status, 409)
-  const previous = routeStore.saveConversationPracticeFeedback(sessionId, first.id, '桌面更空了，但找笔仍要翻抽屉。')
-  const previousReview = { analysis: '腾出了桌面，常用物品仍不易找到。', next: '给常用物品指定位置。' }
-  routeStore.saveConversationPracticeReview(sessionId, first.id, previous.feedbackRevision, previousReview)
-  routeStore.saveConversationPracticeJournal(sessionId, first.id, previous.feedbackRevision, previousReview)
-  assert.equal((await routes.POST(make(path, 'POST', body, foreign))).status, 404)
-
-  const { practice: next } = await data(await routes.POST(make(path, 'POST', body)))
-  assert.equal(next.round, 2)
-  assert.equal(next.previousPracticeId, first.id)
-  assert.equal(next.title, first.title)
-  assert.equal(next.messageId, first.messageId)
-  assert.equal(next.previous.tried, previous.feedback)
-  assert.equal(next.previous.next, previousReview.next)
-  assert.equal(next.feedback, '')
-  assert.equal((await data(await routes.POST(make(path, 'POST', body)))).practice.id, next.id)
-  assert.equal((await data(await routes.POST(make(path, 'POST', {
-    conversationId, messageId, firstAction: '旧卡片。',
-  })))).practice.id, first.id)
-
-  routeStore.saveConversationPracticeFeedback(sessionId, first.id, '第二天重新观察了旧记录。')
-  routeStore.saveConversationPracticeFeedback(sessionId, next.id, '现在一伸手就能拿到笔。')
-  t.mock.method(globalThis, 'fetch', async (_url, options) => {
-    const { messages } = JSON.parse(options.body)
-    const payload = JSON.parse(messages[1].content)
-    assert.equal(payload.previous.tried, previous.feedback)
-    assert.equal(payload.feedback, '现在一伸手就能拿到笔。')
-    return modelReply('{"analysis":"上一轮找笔需要翻抽屉，这一轮把笔放在了伸手可及的位置。","next":"再观察用完后是否会放回。","usedCardIds":[]}')
-  })
-  const { practice: reviewed } = await data(await reviews.POST(make(path + '/review', 'POST', { id: next.id })))
-  const saved = await data(await reviews.PUT(make(path + '/review', 'PUT', { id: next.id,
-    feedbackRevision: reviewed.feedbackRevision, ...reviewed.review,
-  })))
-  assert.equal(saved.entry.round, 2)
-  const { history } = await data(await journal.GET(make('journal', 'GET')))
-  assert.equal(history.length, 2)
-  assert.equal(history.find(entry => entry.practiceId === first.id).tried, previous.feedback)
-})
-
-test('the main practice API and chat practice share an ID, actions, and an append-only feedback timeline', async () => {
-  const cookie = await sessionCookie()
-  const sessionId = cookie.split('=')[1]
-  const native = await import('../app/api/practices/route.ts')
-  const agent = await import('../app/api/conversation/practice/route.ts')
-  const conversationId = 'conv_unified_practice'
-  const messageId = 'unified-assistant'
-  routeStore.appendConversationTurn({ sessionId, previousMessageId: null, turn: {
-    conversationId, requestId: 'unified-seed', startsConversation: true,
-    userMessage: { messageId: 'unified-user', role: 'user', content: '帮我整理书桌。' },
-    assistantMessage: { messageId, role: 'assistant', content: '先找常用物品。' },
-  } })
-  const req = (path, method, body) => new Request('http://localhost/api/' + path, {
-    method, headers: { cookie, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body),
-  })
-  const path = 'conversation/practice'
-  const { practice } = await data(await agent.POST(req(path, 'POST', {
-    conversationId, messageId, title: '整理书桌', firstAction: '先找常用物品。',
-  })))
-  const { practices } = await data(await native.GET(req('practices', 'GET')))
-  assert.equal(practices.length, 1)
-  const [shared] = practices
-  assert.equal(shared.id, practice.id)
-  assert.equal(shared.action, practice.firstAction)
-  assert.equal(shared.agentLinked, true)
-  const time = new Date().toISOString()
-  await data(await native.PUT(req('practices', 'PUT', {
-    revision: shared.revision,
-    practice: { ...shared, records: [{ id: 'from-snowhouse', text: '新版雪屋保存的第一条反馈', version: 1, time }] },
-  })))
-  const afterNative = await data(await agent.GET(req(path + '?id=' + practice.id, 'GET')))
-  assert.equal(afterNative.practice.feedback, '新版雪屋保存的第一条反馈')
-  await data(await agent.PATCH(req(path, 'PATCH', { id: practice.id, feedback: 'Agent 补记的一条反馈' })))
-  const latest = (await data(await native.GET(req('practices', 'GET')))).practices[0]
-  assert.deepEqual(latest.records.map(record => record.text), ['新版雪屋保存的第一条反馈', 'Agent 补记的一条反馈'])
-})
-
-test('natural requests can show a draft but chat never starts or confirms a practice', async t => {
-  process.env.KANSHAN_AGENT_ENABLED = 'true'
-  t.after(() => delete process.env.KANSHAN_AGENT_ENABLED)
-  const cookie = await sessionCookie()
-  const plan = { title: '早睡计划', timing: '', followUp: '', sections: [
-    { title: '行动', steps: [{ label: '关屏', detail: '十一点关屏。' }] },
-  ] }
-  t.mock.method(globalThis, 'fetch', async (_url, options) => {
-    const { messages } = JSON.parse(options.body)
-    if (messages[0].content.includes('检索决策')) return modelReply('{"query":null,"memoryNumbers":[]}')
-    if (messages[0].content.includes('提取长期记忆')) return modelReply('{"memories":[]}')
-    return modelReply(JSON.stringify({ answer: '我给你做了一份计划。', sourceNumbers: [], action: 'generate_plan', facts: [], plan }))
-  })
-  const turn = await data(await handlers.POST(request({ requestId: 'harness-unapproved', content: '能帮我想想这三晚具体怎么做吗？' }, { cookie })))
-  assert.deepEqual(turn.assistantMessage.plan, plan)
-  assert.equal(turn.harness.confirmedVersionId, null)
-  const restored = await data(await handlers.GET(request(null, { cookie, conversationId: turn.conversationId })))
-  assert.equal(restored.harness.phase, 'PLAN_REVIEW')
-  assert.equal(restored.harness.version.versionId, turn.assistantMessage.messageId)
-  assert.deepEqual(restored.messages[1].plan, plan)
-  const practice = await import('../app/api/conversation/practice/route.ts')
-  const start = new Request('http://localhost/api/conversation/practice', {
-    method: 'POST', headers: { cookie, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ conversationId: turn.conversationId, versionId: turn.assistantMessage.messageId, firstAction: '十一点关屏。' }),
-  })
-  assert.equal((await practice.POST(start)).status, 409)
-  assert.deepEqual(routeStore.listConversationPractices(cookie.split('=')[1]), [])
-})
-
-test('E02–E08/E11/E12 proposal, revision, confirmation, restart, and practice are scoped and durable', async t => {
-  process.env.KANSHAN_AGENT_ENABLED = 'true'
-  t.after(() => delete process.env.KANSHAN_AGENT_ENABLED)
-  const cookie = await sessionCookie()
-  const other = await sessionCookie()
-  const practice = await import('../app/api/conversation/practice/route.ts')
-  const base = { title: '三晚阅读', timing: '三晚', followUp: '', sections: [
-    { title: '今晚', steps: [
-      { label: '选书', detail: '先把书放在枕边。' },
-      { label: '阅读', detail: '读两页。' },
-      { label: '收尾', detail: '把书放回床头。' },
-    ] },
-  ] }
-  const changed = structuredClone(base)
-  changed.title = '模型擅自改标题'
-  changed.sections[0].steps[0].detail = '模型擅自改第一步'
-  changed.sections[0].steps[1].detail = '只读一页，不计时。'
-
-  const cases = [
-    { input: '帮我做一个三晚阅读计划', action: 'generate_plan', plan: base, phase: 'PLAN_REVIEW', track: 'direct' },
-    { input: '我想晚上读书', action: 'ask_question', facts: [{ kind: 'goal', quote: '想晚上读书' }], phase: 'DISCOVERY' },
-    { input: '晚上只有十分钟，我愿意先读两页', action: 'propose_plan', facts: [{ kind: 'constraint', quote: '只有十分钟' }, { kind: 'firstStep', quote: '我愿意先读两页' }], phase: 'PROPOSAL' },
-    { input: '不用了，先聊聊', action: 'reply', phase: 'DISCOVERY' },
-    { input: '我想晚上读书，但只有十分钟，我愿意先读一页', action: 'propose_plan', facts: [
-      { kind: 'goal', quote: '想晚上读书' }, { kind: 'constraint', quote: '只有十分钟' }, { kind: 'firstStep', quote: '我愿意先读一页' },
-    ], phase: 'PROPOSAL' },
-    { input: '一起制定', action: 'generate_plan', plan: base, phase: 'PLAN_REVIEW' },
-    { input: '我想一起改改这份计划', action: 'ask_question', phase: 'PLAN_REVIEW' },
-    { input: '把第二步改成只读一页，不计时', action: 'revise_plan', plan: changed, phase: 'PLAN_REVIEW' },
-  ]
-  let example
-  t.mock.method(globalThis, 'fetch', async (_url, options) => {
-    const { messages } = JSON.parse(options.body)
-    if (messages[0].content.includes('检索决策')) return modelReply('{"query":null,"memoryNumbers":[]}')
-    if (messages[0].content.includes('提取长期记忆')) return modelReply('{"memories":[]}')
-    const context = JSON.parse(messages[1].content)
-    assert.equal(context.content, example.input)
+    assert.equal(JSON.parse(messages[1].content).requiredFormat.stages.length, 2)
+    assert.match(messages[0].content, /stages 必须包含/)
     return modelReply(JSON.stringify({
-      answer: '测试模型回应', sourceNumbers: [], facts: example.facts || [],
-      action: example.action, plan: example.plan ?? null,
+      title: '睡前阅读两周', goal: '保持睡前阅读', action: '先读一页', period: '两周', frequency: '睡前',
+      ...(valid ? { stages } : {}),
     }))
   })
-
-  let conversationId
-  let v1
-  let v2
-  for (const [i, item] of cases.entries()) {
-    example = item
-    const result = await data(await handlers.POST(request({
-      requestId: 'harness-sequence-' + i, conversationId, content: item.input,
-    }, { cookie })))
-    assert.equal(result.harness.phase, item.phase)
-    assert.equal(Boolean(result.assistantMessage.plan), Boolean(item.plan))
-    if (item.track === 'direct') continue
-    conversationId = result.conversationId
-    if (item.plan === base) v1 = result.assistantMessage.planVersion
-    if (item.input.includes('想一起改改')) assert.deepEqual(result.harness.version, v1)
-    if (item.plan === changed) {
-      v2 = result.assistantMessage.planVersion
-      const rendered = result.assistantMessage.plan
-      assert.equal(rendered.title, base.title)
-      assert.deepEqual(rendered.sections[0].steps, [
-        base.sections[0].steps[0], changed.sections[0].steps[1], base.sections[0].steps[2],
-      ])
-    }
-    if (item.input.includes('不用了')) assert.equal(result.harness.facts.constraint.quote, '只有十分钟')
-  }
-  assert.equal(v1.number, 1)
-  assert.equal(v2.number, 2)
-  assert.equal(v2.planId, v1.planId)
-  assert.equal(v2.parentVersionId, v1.versionId)
-
-  const version = { conversationId, versionId: v2.versionId }
-  const make = (value, identity = cookie) => new Request('http://localhost/api/conversation/practice', {
-    method: 'POST', headers: { cookie: identity, 'Content-Type': 'application/json' }, body: JSON.stringify(value),
-  })
-  const confirm = { ...version, action: 'confirm_plan' }
-  const start = { ...version, firstAction: '只读一页，不计时。' }
-  assert.equal((await practice.POST(make(confirm, other))).status, 404)
-  assert.equal((await practice.POST(make({ ...confirm, versionId: v1.versionId }))).status, 409)
-  assert.equal((await practice.POST(make(start))).status, 409)
-  const confirmed = await data(await practice.POST(make(confirm)))
-  assert.equal(confirmed.harness.confirmedVersionId, v2.versionId)
-  assert.equal(confirmed.harness.exploration, undefined)
-  assert.equal(routeStore.listConversationPractices(cookie.split('=')[1]).length, 0)
-  const check = new DatabaseSync(dbPath, { readOnly: true })
-  try {
-    assert.equal(check.prepare('SELECT count(*) AS count FROM explorations WHERE session_id = ?')
-      .get(cookie.split('=')[1]).count, 0)
-  } finally { check.close() }
-  assert.equal((await data(await practice.POST(make(confirm)))).harness.exploration, undefined)
-  const reopened = createStore(dbPath)
-  try {
-    const sessionId = cookie.split('=')[1]
-    assert.equal(reopened.getHarness(sessionId, conversationId).confirmedVersionId, v2.versionId)
-    assert.deepEqual(reopened.getPlanVersion(sessionId, conversationId, v1.versionId).plan, base)
-  } finally { reopened.close() }
-  const restored = await data(handlers.GET(request(null, { cookie, conversationId })))
-  assert.equal(restored.harness.phase, 'PLAN_REVIEW')
-  assert.equal(restored.harness.confirmedVersionId, v2.versionId)
-  assert.equal(restored.harness.exploration, undefined)
-  assert.equal((await practice.POST(make(start, other))).status, 404)
-  const [first, retry] = await Promise.all([practice.POST(make(start)).then(data), practice.POST(make(start)).then(data)])
-  assert.equal(first.practice.id, retry.practice.id)
-  assert.equal(first.practice.planVersion.versionId, v2.versionId)
-  const practicing = (await data(handlers.GET(request(null, { cookie, conversationId })))).harness
-  const automatic = practicing.exploration
-  assert.equal(automatic.versionId, v2.versionId)
-  assert.equal(first.practice.exploreId, automatic.exploreId)
-  assert.equal(retry.practice.exploreId, automatic.exploreId)
-  assert.equal(routeStore.getExploration(cookie.split('=')[1], automatic.exploreId).status, 'exploring')
-  assert.equal(routeStore.getExploration(other.split('=')[1], automatic.exploreId), null)
-  assert.equal(first.practice.plan.sections[0].steps[1].detail, changed.sections[0].steps[1].detail)
-  assert.equal((await data(handlers.GET(request(null, { cookie, conversationId })))).harness.phase, 'PRACTICING')
+  const body = { mode: 'create', multiStage: true, messages: [{ role: 'user', content: '想睡前阅读' }] }
+  assert.deepEqual((await data(await drafts.POST(request(body, { cookie })))).stages, stages)
+  valid = false
+  for (let index = 0; index < 7; index++) assert.equal((await drafts.POST(request(body, { cookie }))).status, 502)
+  assert.equal((await drafts.POST(request(body, { cookie }))).status, 429)
+  assert.equal(model.mock.callCount(), 8)
 })
 
-test('E10 invalid structured action is retryable and cannot change an existing conversation', async t => {
-  process.env.KANSHAN_AGENT_ENABLED = 'true'
-  t.after(() => delete process.env.KANSHAN_AGENT_ENABLED)
+test('a single-step draft remains usable when the model omits scheduling fields', async t => {
   const cookie = await sessionCookie()
-  let invalid = false
-  t.mock.method(globalThis, 'fetch', async (_url, options) => {
-    const { messages } = JSON.parse(options.body)
-    if (messages[0].content.includes('检索决策')) return modelReply('{"query":null,"memoryNumbers":[]}')
-    if (messages[0].content.includes('提取长期记忆')) return modelReply('{"memories":[]}')
-    return modelReply(JSON.stringify({ answer: '测试回复', action: invalid ? 'start_practice' : 'reply', facts: [], sourceNumbers: [], plan: null }))
+  const drafts = await import('../app/api/plan-draft/route.ts')
+  const firstAction = '挑两个工业设计岗位，分别发一条简短的招聘进度询问。'
+  t.mock.property(process, 'env', { ...process.env,
+    KANSHAN_CARD_MODEL_API_KEY: 'structured-test', KANSHAN_CARD_MODEL_BASE_URL: 'https://model.example/v1',
+    KANSHAN_CARD_MODEL_ID: 'test', KANSHAN_CARD_MODEL_JSON_SCHEMA: 'true',
   })
-  const first = await data(await handlers.POST(request({ requestId: 'invalid-seed', content: '我想再聊聊' }, { cookie })))
-  const next = { conversationId: first.conversationId, requestId: 'invalid-action', content: '继续聊刚才说的事情' }
-  invalid = true
-  assert.equal((await handlers.POST(request(next, { cookie }))).status, 502)
-  const history = await data(handlers.GET(request(null, { cookie, conversationId: first.conversationId })))
-  assert.deepEqual(history.harness, first.harness)
-  assert.equal(history.messages.length, 2)
-  invalid = false
-  assert.equal((await data(await handlers.POST(request(next, { cookie })))).harness.revision, first.harness.revision + 1)
+  t.mock.method(globalThis, 'fetch', async () => modelReply(JSON.stringify({
+    title: '岗位跟进小尝试', goal: '减少投递后一直等待的不确定感',
+  })))
+  const response = await drafts.POST(request({
+    mode: 'create', firstAction, messages: [{ role: 'user', content: '投了不少工业设计岗位，很多简历一直未查看。' }],
+  }, { cookie }))
+  const draft = await data(response)
+  assert.equal(draft.action, firstAction)
+  assert.equal(draft.period, '先试一次')
+  assert.equal(draft.frequency, '尝试后记录')
 })
 
-test('a native practice closes through AI review on the same shared record', async t => {
+test('a legacy chat can recover a draft missing core fields on the first response', async t => {
+  const cookie = await sessionCookie()
+  const drafts = await import('../app/api/plan-draft/route.ts')
+  t.mock.property(process, 'env', { ...process.env,
+    KANSHAN_CARD_MODEL_API_KEY: 'structured-test', KANSHAN_CARD_MODEL_BASE_URL: 'https://model.example/v1',
+    KANSHAN_CARD_MODEL_ID: 'test', KANSHAN_CARD_MODEL_JSON_SCHEMA: 'true',
+  })
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const body = JSON.parse(options.body)
+    assert.equal(body.response_format.json_schema.name, 'kanshan_practice_plan')
+    calls++
+    if (calls === 1) return modelReply('{"title":"岗位进度跟进"}')
+    assert.match(body.messages[0].content, /重新返回完整 JSON/)
+    return modelReply(JSON.stringify({
+      title: '岗位进度跟进', goal: '确认投递状态', action: '询问两个岗位的招聘进度',
+      period: '本周', frequency: '收到回复后记录',
+    }))
+  })
+  const draft = await data(await drafts.POST(request({
+    mode: 'create', messages: [{ role: 'user', content: '想这周跟进两个还没回音的岗位。' }],
+  }, { cookie })))
+  assert.equal(calls, 2)
+  assert.equal(draft.action, '询问两个岗位的招聘进度')
+  assert.equal(draft.period, '本周')
+  assert.equal(draft.frequency, '收到回复后记录')
+})
+
+test('practice, questions, and journal share a session and end atomically', async () => {
   const cookie = await sessionCookie()
   const foreign = await sessionCookie()
-  const owner = cookie.split('=')[1]
-  const id = 'native-ai-review'
-  const timestamp = new Date().toISOString()
-  const base = { id, title: '晚上阅读', action: '只读一页', versions: [] }
-  routeStore.savePractice(owner, { ...base, status: 'ready', records: [] }, 0)
-  routeStore.savePractice(owner, {
-    ...base, status: 'active', startedAt: timestamp,
-    records: [{ id: 'read-note', text: '第一晚读了一页，第二晚太累。', time: timestamp, version: 1 }],
-  }, 1)
-  const practice = await import('../app/api/conversation/practice/route.ts')
-  const review = await import('../app/api/conversation/practice/review/route.ts')
-  const req = (body, method = 'POST', identity = cookie) => new Request('http://localhost/api/conversation/practice', {
-    method, headers: { cookie: identity, 'Content-Type': 'application/json' }, body: JSON.stringify({ id, ...body }),
+  const practices = await import('../app/api/practices/route.ts')
+  const individual = await import('../app/api/practices/[id]/route.ts')
+  const records = await import('../app/api/practices/[id]/records/route.ts')
+  const adjust = await import('../app/api/practices/[id]/adjust/route.ts')
+  const review = await import('../app/api/practices/[id]/review/route.ts')
+  const questions = await import('../app/api/questions/route.ts')
+  const questionRoute = await import('../app/api/questions/[id]/route.ts')
+  const journal = await import('../app/api/journal/route.ts')
+  const entryRoute = await import('../app/api/journal/[entryId]/route.ts')
+  const req = (method, body, identity = cookie) => new Request('http://localhost/api/test', {
+    method, headers: { cookie: identity }, body: body === undefined ? undefined : JSON.stringify(body),
   })
-  assert.equal((await practice.POST(req({ action: 'prepare_review' }, 'POST', foreign))).status, 404)
-  const prepared = await data(await practice.POST(req({ action: 'prepare_review' })))
-  assert.equal(prepared.practice.id, id)
-  assert.equal(prepared.practice.feedback, '第一晚读了一页，第二晚太累。')
-  assert.equal((await data(await practice.POST(req({ action: 'prepare_review' })))).practice.id, id)
-  t.mock.method(globalThis, 'fetch', async () => modelReply('{"analysis":"你试过一页，第二晚比较累。","next":"累的时候试读半页。","usedCardIds":[]}'))
-  const drafted = await data(await review.POST(req({})))
-  const draft = { analysis: drafted.practice.review.analysis, next: drafted.practice.review.next, feedbackRevision: drafted.practice.feedbackRevision, finish: true }
-  const saved = await data(await review.PUT(req(draft, 'PUT')))
-  assert.equal(saved.practice.status, 'ended')
-  assert.equal(saved.entry.practiceId, id)
-  const [shared] = routeStore.listPractices(owner)
-  assert.equal(shared.id, id)
-  assert.equal(shared.status, 'ended')
-  assert.equal(shared.agentJournalSaved, true)
-  assert.deepEqual((await data(await review.PUT(req(draft, 'PUT')))).entry, saved.entry)
+  const { practice } = await data(await practices.POST(req('POST', { title: '睡前阅读', goal: '养成习惯', action: '读两页' })))
+  const context = { params: Promise.resolve({ id: practice.id }) }
+  assert.equal((await individual.PATCH(req('PATCH', { status: 'active' }, foreign), context)).status, 404)
+  assert.equal((await individual.PATCH(req('PATCH', { status: 'ended' }), context)).status, 409)
+  await data(await individual.PATCH(req('PATCH', { status: 'active' }), context))
+  const feedback = { id: 'first-trial', text: '实际读了一页' }
+  const firstRecord = await data(await records.POST(req('POST', feedback), context))
+  assert.deepEqual(await data(await records.POST(req('POST', feedback), context)), firstRecord)
+  const { practice: changed } = await data(await adjust.POST(req('POST', { action: '读一页', reason: '晚上容易困' }), context))
+  assert.equal(changed.versions[0].action, '读两页')
+  assert.equal(changed.records.length, 1)
+  const { question } = await data(await questions.POST(req('POST', { text: '怎么保持阅读？', linkedPracticeId: practice.id })))
+  assert.equal((await data(await questionRoute.PATCH(req('PATCH', { status: 'archived' }), { params: Promise.resolve({ id: question.id }) }))).question.status, 'archived')
+  const input = req('POST', { summary: '一页更易开始', attempted: '试过', result: '读了一页', next: '继续一页' })
+  const retry = input.clone()
+  const ended = await data(await review.POST(input, context))
+  assert.equal(ended.practice.status, 'ended')
+  assert.equal((await data(await review.POST(retry, context))).journalEntryId, ended.journalEntryId)
+  const report = await data(await journal.GET(req('GET')))
+  assert.equal(report.history.length, 1)
+  assert.equal(report.history[0].practiceId, practice.id)
+  const entry = { params: Promise.resolve({ entryId: ended.journalEntryId }) }
+  assert.equal((await entryRoute.PATCH(req('PATCH', { privateNote: '只给自己看' }, foreign), entry)).status, 404)
+  const edited = await data(await entryRoute.PATCH(req('PATCH', { summary: '用户修改的总结', privateNote: '只给自己看' }), entry))
+  assert.equal(edited.entry.analysis, '用户修改的总结')
+  assert.equal(edited.entry.privateNote, '只给自己看')
+  assert.equal((await data(await entryRoute.DELETE(req('DELETE'), entry))).deleted, true)
+  assert.deepEqual((await data(await journal.GET(req('GET')))).history, [])
 })
 
-test('the defer-plan button commits DISCOVERY even when the model is unavailable', async t => {
-  process.env.KANSHAN_AGENT_ENABLED = 'true'
-  t.after(() => delete process.env.KANSHAN_AGENT_ENABLED)
+test('suggested actions use dialogue evidence and do not attach unrelated feedback', async t => {
   const cookie = await sessionCookie()
-  let unavailable = false
-  const fetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {
-    if (unavailable) throw new DOMException('upstream deadline', 'TimeoutError')
-    const { messages } = JSON.parse(options.body)
-    if (messages[0].content.includes('检索决策')) return modelReply('{"query":null,"memoryNumbers":[]}')
-    if (messages[0].content.includes('提取长期记忆')) return modelReply('{"memories":[]}')
-    return modelReply(JSON.stringify({ answer: '要一起做个计划吗？', sourceNumbers: [], action: 'propose_plan', plan: null,
-      facts: [{ kind: 'goal', quote: '想早点睡' }, { kind: 'constraint', quote: '晚上只有十分钟空闲' }, { kind: 'firstStep', quote: '我愿意先提前十分钟睡' }] }))
-  })
-  const proposal = await data(await handlers.POST(request({ requestId: 'defer-seed', content: '我想早点睡，晚上只有十分钟空闲。我愿意先提前十分钟睡。' }, { cookie })))
-  assert.equal(proposal.harness.phase, 'PROPOSAL')
-  const count = fetch.mock.callCount()
-  unavailable = true
-  const defer = { requestId: 'defer-fast-path', conversationId: proposal.conversationId, content: '先聊聊' }
-  const declined = await data(await handlers.POST(request(defer, { cookie })))
-  assert.equal(declined.harness.phase, 'DISCOVERY')
-  assert.equal(declined.assistantMessage.plan, undefined)
-  assert.equal(fetch.mock.callCount(), count)
-  assert.deepEqual(await data(await handlers.POST(request(defer, { cookie }))), declined)
-})
-
-test('reading advice follows the model and respects the duration already given', async t => {
-  process.env.KANSHAN_AGENT_ENABLED = 'true'
-  t.after(() => delete process.env.KANSHAN_AGENT_ENABLED)
-  const cookie = await sessionCookie()
-  const turns = [
-    { input: '我现在想每天读半个小时的书，我该怎么做呢？',
-      answer: '选一个固定时间，今晚就读半小时。', action: 'reply',
-      facts: [{ kind: 'goal', quote: '每天读半个小时的书' }] },
-    { input: '我觉得是容易分心',
-      answer: '保留每天半小时。先把手机放远，走神后从刚才那一段接着读。要一起把它写成小计划吗？', action: 'propose_plan',
-      facts: [{ kind: 'constraint', quote: '容易分心' }] },
-    { input: '就半个小时',
-      answer: '就读半小时。今晚把手机放远，定个三十分钟的计时。', action: 'reply',
-      facts: [{ kind: 'firstStep', quote: '就半个小时' }] },
-  ]
-  let turn
   t.mock.method(globalThis, 'fetch', async (_url, options) => {
     const { messages } = JSON.parse(options.body)
-    if (messages[0].content.includes('检索决策')) return modelReply('{"query":null,"memoryNumbers":[]}')
-    if (messages[0].content.includes('提取长期记忆')) return modelReply('{"memories":[]}')
-    const input = JSON.parse(messages[1].content)
-    if (turn === turns[2]) {
-      assert.equal(input.confirmedFacts.goal.quote, '每天读半个小时的书')
-      assert.equal(input.confirmedFacts.constraint.quote, '容易分心')
+    if (!messages[0].content.includes('识别当前一轮')) return modelReply('每天试一页即可。')
+    return modelReply(JSON.stringify({ actions: [
+      { type: 'save_question', text: '怎么开始睡前阅读？', evidence: '想睡前阅读' },
+      { type: 'save_feedback', text: '读了一页', evidence: '想睡前阅读' },
+      { type: 'create_plan' },
+    ] }))
+  })
+  const input = { content: '我想睡前阅读', requestId: 'suggestions', includeSuggestedActions: true }
+  const turn = await data(await handlers.POST(request(input, { cookie })))
+  assert.deepEqual(turn.suggestedActions.map(action => action.type), ['save_question', 'create_plan'])
+  assert.deepEqual((await data(await handlers.POST(request(input, { cookie })))).suggestedActions, turn.suggestedActions)
+})
+
+test('knowledge card preferences and source parsing retain session and source identity', async t => {
+  const cookie = await sessionCookie()
+  const owner = cookie.split('=')[1]
+  const foreign = await sessionCookie()
+  const { store } = await import('../lib/store-instance.mjs')
+  const sources = await import('../app/api/zhihu/parse/route.ts')
+  const experiences = await import('../app/api/experiences/route.ts')
+  const experience = await import('../app/api/experiences/[cardId]/route.ts')
+  const companion = await import('../app/api/companion/status/route.ts')
+  const url = 'https://www.zhihu.com/question/22/answer/33'
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ Code: 0, Data: { Items: [
+    { Title: '别的回答', Url: 'https://www.zhihu.com/answer/44', ContentText: '其他内容' },
+    { Title: '阅读习惯', Url: url, ContentText: '从一页开始。' },
+  ] } }))
+  assert.deepEqual(await data(await sources.POST(request({ url }, { cookie }))), {
+    url, title: '阅读习惯', author: null, summary: '从一页开始。',
+  })
+  assert.equal((await sources.POST(request({ url: 'https://www.zhihu.com/answer/999' }, { cookie }))).status, 404)
+  const now = Date.now()
+  const task = store.createExploration({ sessionId: owner, goal: { question: '阅读', intent: '开始' }, topic: '睡前阅读', now })
+  assert.equal(store.claimNext({ now: now + 50, minimumDelayMs: 200 }), null)
+  const claimed = store.claimNext({ now: now + 200, minimumDelayMs: 200 })
+  assert.equal(claimed.id, task.record.id)
+  store.finishExploration({ id: claimed.id, leaseToken: claimed.leaseToken, now: now + 220, cards: [
+    { id: 'card1', title: '阅读习惯', summary: '每天一页', sourceUrl: url, demo: false },
+  ] })
+  const [card] = (await data(await experiences.GET(request(undefined, { cookie })))).cards
+  assert.equal(card.topic, '睡前阅读')
+  assert.match((await data(await companion.GET(request(undefined, { cookie })))).greetings[0], /1 条新经验/)
+  assert.deepEqual((await data(await experiences.GET(request(undefined, { cookie: foreign })))).cards, [])
+  const params = { params: Promise.resolve({ cardId: card.id }) }
+  assert.equal((await experience.PATCH(request({ seen: true }, { cookie: foreign }), params)).status, 404)
+  const updated = await data(await experience.PATCH(request({ seen: true, hidden: true }, { cookie }), params))
+  assert.equal(updated.card.hidden, true)
+  assert.equal((await data(await experiences.GET(request(undefined, { cookie })))).cards[0].seen, true)
+})
+
+test('knowledge replies search Zhihu before answering and only persist verified citations', async t => {
+  const cookie = await sessionCookie()
+  const order = []
+  t.mock.property(process, 'env', { ...process.env,
+    KANSHAN_CARD_MODEL_API_KEY: 'structured-test', KANSHAN_CARD_MODEL_BASE_URL: 'https://model.example/v1',
+    KANSHAN_CARD_MODEL_ID: 'test', KANSHAN_CARD_MODEL_JSON_SCHEMA: 'true',
+  })
+  const referenceUrl = 'https://www.zhihu.com/question/12/answer/34'
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const path = new URL(url).pathname
+    if (path.includes('zhihu_search')) {
+      order.push('search')
+      assert.equal(new URL(url).searchParams.get('Query'), '应届生 求职 投递 反馈少')
+      return Response.json({ Code: 0, Data: { Items: [
+        { Title: '怎么提高求职投递质量', Url: referenceUrl, ContentText: '记录目标岗位和每次投递后的反馈。' },
+        { Title: '另一条答案', Url: 'https://www.zhihu.com/answer/56', ContentText: '试着准备作品集。' },
+      ] } })
     }
-    return modelReply(JSON.stringify({ answer: turn.answer, action: turn.action, facts: turn.facts,
-      sourceNumbers: [], plan: null }))
+    const body = JSON.parse(options.body)
+    if (body.response_format?.json_schema.name === 'kanshan_chat_search') {
+      order.push('plan')
+      return modelReply('{"query":"应届生 求职 投递 反馈少"}')
+    }
+    order.push('answer')
+    assert.equal(body.response_format.json_schema.name, 'kanshan_chat_with_sources')
+    const input = JSON.parse(body.messages[1].content)
+    assert.match(input.sources[0].excerpt, /记录目标岗位/)
+    return modelReply(JSON.stringify({ answer: '先把最近五次投递记在一张表里，看哪些岗位更容易有回应。', citations: [
+      { number: 1, quote: '记录目标岗位和每次投递后的反馈' },
+      { number: 2, quote: '来源里没有这段话' },
+    ] }))
+  })
+  const result = await data(await handlers.POST(request({
+    requestId: 'knowledge-search', content: '我是应届生，最近求职投了好多简历都没有反馈', useZhihuKnowledge: true,
+  }, { cookie })))
+  assert.deepEqual(order, ['plan', 'search', 'answer'])
+  assert.equal(result.assistantMessage.knowledgeStatus, 'used')
+  assert.deepEqual(result.assistantMessage.sources.map(source => source.url), [referenceUrl])
+  const restored = await data(handlers.GET(request(undefined, { cookie, conversationId: result.conversationId })))
+  assert.deepEqual(restored.messages[1].sources, result.assistantMessage.sources)
+})
+
+test('experience discussion uses the original conversation and the selected source excerpt without adding a chat turn', async t => {
+  const cookie = await sessionCookie()
+  const sourceExcerpt = '招聘方先看作品集首页，建议把和岗位最相关的项目放在第一位。'
+  const model = t.mock.method(globalThis, 'fetch', async () => modelReply('先把最相关的项目放到首页。'))
+  const first = await data(await handlers.POST(request({
+    requestId: 'experience-first', content: '我投了造型和 CMF 岗位，但是没有收到反馈。',
+  }, { cookie })))
+  const records = createStore(dbPath)
+  let exploration
+  try {
+    exploration = records.createExploration({
+      sessionId: cookie.split('=')[1],
+      goal: { question: '工业设计求职', intent: '提高投递反馈' },
+    }).record
+    const task = records.claimNext()
+    assert.equal(task.id, exploration.id)
+    assert.ok(records.finishExploration({ id: task.id, leaseToken: task.leaseToken, cards: [
+      { id: 'selected', title: '突出相关项目', summary: '先展示相关项目。', sourceExcerpt,
+        sourceUrl: 'https://www.zhihu.com/question/12/answer/34', reason: '', condition: '', demo: false },
+    ] }))
+  } finally {
+    records.close()
+  }
+  const { POST } = await import('../app/api/conversation/experience/route.ts')
+  const payload = {
+    conversationId: first.conversationId,
+    experience: { id: 'selected', exploreId: exploration.id, title: '替换标题', summary: '替换摘要' },
+    practice: { title: '简历调整', goal: '提高投递反馈', action: '整理简历' },
+  }
+  assert.equal((await data(await POST(request(payload, { cookie })))).basis, 'excerpt')
+  const input = JSON.parse(JSON.parse(model.mock.calls.at(-1).arguments[1].body).messages[1].content)
+  assert.equal(input.context[0].content, first.userMessage.content)
+  assert.equal(input.experience.excerpt, sourceExcerpt)
+  assert.equal(input.experience.title, '突出相关项目')
+  const restored = await data(handlers.GET(request(undefined, { cookie, conversationId: first.conversationId })))
+  assert.equal(restored.messages.length, 2)
+  const legacy = await data(await POST(request({ ...payload, experience: { title: '旧卡片', summary: '摘要' } }, { cookie })))
+  assert.equal(legacy.basis, 'summary')
+  const foreign = await sessionCookie()
+  assert.equal((await POST(request(payload, { cookie: foreign }))).status, 404)
+
+  t.mock.property(process, 'env', { ...process.env,
+    KANSHAN_CARD_MODEL_API_KEY: 'structured-test', KANSHAN_CARD_MODEL_BASE_URL: 'https://model.example/v1',
+    KANSHAN_CARD_MODEL_ID: 'test', KANSHAN_CARD_MODEL_JSON_SCHEMA: 'true',
+  })
+  model.mock.mockImplementation(async (_url, options) => {
+    const body = JSON.parse(options.body)
+    assert.equal(body.response_format.json_schema.name, 'kanshan_experience_discussion')
+    return modelReply(JSON.stringify({ content: '这条原文建议先展示最匹配岗位的项目。' }))
+  })
+  const grounded = await data(await POST(request(payload, { cookie })))
+  assert.equal(grounded.basis, 'excerpt')
+  assert.match(grounded.content, /匹配岗位/)
+})
+
+test('a share draft sends only practice evidence to the writing model', async t => {
+  const cookie = await sessionCookie()
+  const { POST } = await import('../app/api/share-draft/route.ts')
+  t.mock.property(process, 'env', { ...process.env,
+    KANSHAN_CARD_MODEL_API_KEY: 'structured-test', KANSHAN_CARD_MODEL_BASE_URL: 'https://model.example/v1',
+    KANSHAN_CARD_MODEL_ID: 'test', KANSHAN_CARD_MODEL_JSON_SCHEMA: 'true',
+  })
+  const model = t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const body = JSON.parse(options.body)
+    assert.equal(body.response_format.json_schema.name, 'kanshan_share_draft')
+    const evidence = JSON.parse(body.messages[1].content)
+    assert.equal(evidence.actualAction, '留了十五分钟听歌。')
+    assert.deepEqual(evidence.records, ['我感觉那晚刷手机的时间变短了。'])
+    assert.doesNotMatch(body.messages[1].content, /仅自己可见|零点强制锁机/)
+    return modelReply(JSON.stringify({ title: '晚间留一点自己的时间', body: '我先试了十五分钟，只留给自己听歌。\n\n那晚我感觉刷手机的时间比平常短。' }))
+  })
+  const payload = {
+    topic: '晚间时间', actualAction: '留了十五分钟听歌。', records: ['我感觉那晚刷手机的时间变短了。'],
+    privateNote: '仅自己可见', action: '零点强制锁机',
+  }
+  const draft = await data(await POST(request(payload, { cookie })))
+  assert.match(draft.body, /只留给自己听歌/)
+  assert.equal((await POST(request({ topic: '晚间时间' }, { cookie }))).status, 400)
+  assert.equal(model.mock.callCount(), 1)
+})
+
+test('a vague follow-up keeps the conversation topic in the message and history list', async t => {
+  const cookie = await sessionCookie()
+  const topic = {
+    title: '工业设计投递未被查看，该怎么跟进？',
+    summary: '用户向造型和 CMF 岗位投递后看到不少简历未被查看，想了解该怎么跟进。',
+  }
+  t.mock.property(process, 'env', { ...process.env,
+    KANSHAN_CARD_MODEL_API_KEY: 'structured-test', KANSHAN_CARD_MODEL_BASE_URL: 'https://model.example/v1',
+    KANSHAN_CARD_MODEL_ID: 'test', KANSHAN_CARD_MODEL_JSON_SCHEMA: 'true',
+  })
+  const plannerInputs = []
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const body = JSON.parse(options.body)
+    if (body.response_format?.json_schema.name === 'kanshan_chat_search') {
+      plannerInputs.push(JSON.parse(body.messages[1].content))
+      return modelReply(JSON.stringify({ query: null, topic: plannerInputs.length === 1 ? topic : null }))
+    }
+    return modelReply('我们先聊聊怎么跟进投递。')
+  })
+  const first = await data(await handlers.POST(request({
+    requestId: 'topic-first', content: '我投了不少造型和 CMF 岗位，但是很多简历一直未查看。', useZhihuKnowledge: true,
+  }, { cookie })))
+  const conversationId = first.conversationId
+  const followUp = await data(await handlers.POST(request({
+    requestId: 'topic-followup', conversationId, content: '可以呀，你有什么建议？', useZhihuKnowledge: true,
+  }, { cookie })))
+  assert.deepEqual(plannerInputs[1].previousTopic, topic)
+  assert.deepEqual(followUp.assistantMessage.conversationTopic, topic)
+  const restored = await data(handlers.GET(request(undefined, { cookie, conversationId })))
+  assert.deepEqual(restored.messages.at(-1).conversationTopic, topic)
+  const { GET } = await import('../app/api/conversations/route.ts')
+  const result = await data(GET(new Request('http://localhost/api/conversations', { headers: { cookie } })))
+  assert.equal(result.conversations[0].title, topic.title)
+  assert.equal(result.conversations[0].preview, topic.summary)
+})
+
+test('practice readiness follows the current conversation and survives a missing search result', async t => {
+  const cookie = await sessionCookie()
+  t.mock.property(process, 'env', { ...process.env,
+    KANSHAN_CARD_MODEL_API_KEY: 'structured-test', KANSHAN_CARD_MODEL_BASE_URL: 'https://model.example/v1',
+    KANSHAN_CARD_MODEL_ID: 'test', KANSHAN_CARD_MODEL_JSON_SCHEMA: 'true',
+  })
+  const question = '读书时，最常打断你的是什么？'
+  const firstAction = '下次阅读前，先把消息提醒静音十分钟。'
+  let planned = { kind: 'clarify', question }
+  let query = '读书 专注'
+  let latestPlanInput
+  let prompt
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (new URL(url).pathname.includes('zhihu_search')) return Response.json({ Code: 0, Data: { Items: [] } })
+    const body = JSON.parse(options.body)
+    if (body.response_format?.json_schema.name === 'kanshan_chat_search') {
+      latestPlanInput = JSON.parse(body.messages[1].content)
+      return modelReply(JSON.stringify({ query, practice: planned }))
+    }
+    if (body.response_format?.json_schema.name === 'kanshan_practice_plan') {
+      assert.equal(JSON.parse(body.messages[1].content).firstAction, firstAction)
+      return modelReply(JSON.stringify({
+        title: '静音阅读', goal: '阅读时更专心', action: firstAction, period: '试一次', frequency: '本次读完后',
+      }))
+    }
+    prompt = body.messages[0].content
+    return modelReply(planned.kind === 'clarify' ? question : firstAction)
   })
   let conversationId
-  for (const [index, example] of turns.entries()) {
-    turn = example
-    const result = await data(await handlers.POST(request({
-      requestId: 'reading-advice-' + index, conversationId, content: turn.input,
+  async function say(requestId, content) {
+    const turn = await data(await handlers.POST(request({
+      requestId, content, useZhihuKnowledge: true, ...(conversationId && { conversationId }),
     }, { cookie })))
-    conversationId = result.conversationId
-    assert.equal(result.assistantMessage.content, turn.answer)
-    assert.equal(result.assistantMessage.harnessAction, turn.action)
-    assert.equal(result.assistantMessage.plan, undefined)
-    const fact = turn.facts[0]
-    assert.equal(result.harness.facts[fact.kind].quote, fact.quote)
+    conversationId = turn.conversationId
+    return turn.assistantMessage
   }
-  assert.deepEqual(routeStore.listConversationPractices(cookie.split('=')[1]), [])
+  assert.deepEqual((await say('practice-goal', '我想读书时更专心。')).practiceDecision, { kind: 'clarify', question })
+  assert.ok(prompt.includes(question))
+
+  planned = { kind: 'offer', goalEvidence: '读书时更专心', contextEvidence: '老被群消息打断', firstAction }
+  const offer = await say('practice-obstacle', '读到一半老被群消息打断。')
+  assert.equal(offer.knowledgeStatus, 'no_match')
+  assert.deepEqual(offer.practiceDecision, { kind: 'offer', firstAction })
+  assert.ok(prompt.includes(firstAction))
+  const restored = await data(handlers.GET(request(undefined, { cookie, conversationId })))
+  assert.deepEqual(restored.messages.at(-1).practiceDecision, offer.practiceDecision)
+  const drafts = await import('../app/api/plan-draft/route.ts')
+  const draft = await data(await drafts.POST(request({ mode: 'create', messages: restored.messages, firstAction }, { cookie })))
+  assert.equal(draft.action, firstAction)
+
+  assert.deepEqual((await say('practice-accept', '可以的')).practiceDecision, offer.practiceDecision)
+  assert.deepEqual(latestPlanInput.previousDecision, offer.practiceDecision)
+  planned = { ...planned, kind: 'draft', requestEvidence: '给今天聊的内容做一份计划' }
+  query = null
+  const explicit = await say('practice-explicit-draft', '你能帮我给今天聊的内容做一份计划吗')
+  assert.deepEqual(explicit.practiceDecision, { kind: 'draft', firstAction })
+  assert.equal(explicit.content, '我来把刚才聊的内容整理成一份实践草案。')
+  assert.deepEqual((await say('practice-no-second-draft', '明白了，我平常读的是纸质书。')).practiceDecision, offer.practiceDecision)
+  assert.equal((await say('practice-decline', '先不做计划，我只想聊聊。')).practiceDecision, undefined)
+  planned = { ...planned, contextEvidence: '我每天都在地铁上读书' }
+  assert.equal((await say('practice-invented-detail', '再聊聊读书吧。')).practiceDecision, undefined)
 })
 
-test('streaming sends model prose before the authoritative conversation receipt', async t => {
-  process.env.KANSHAN_AGENT_ENABLED = 'true'
-  t.after(() => delete process.env.KANSHAN_AGENT_ENABLED)
+test('knowledge mode skips greetings and gives an honest plain reply when search is unavailable', async t => {
   const cookie = await sessionCookie()
-  let finishModel
-  t.mock.method(globalThis, 'fetch', async (_url, options) => {
-    const input = JSON.parse(options.body)
-    if (input.messages[0].content.includes('检索决策')) return modelReply('{"query":null,"memoryNumbers":[]}')
-    if (input.messages[0].content.includes('提取长期记忆')) return modelReply('{"memories":[]}')
-    assert.equal(input.stream, true)
-    const encoder = new TextEncoder()
-    return new Response(new ReadableStream({start(stream) {
-      const send = content => stream.enqueue(encoder.encode('data: ' + JSON.stringify({choices:[{delta:{content}}]})+'\n\n'))
-      send('{"action":"reply","facts":[],"plan":null,"sourceNumbers":[],"answer":"可以慢慢聊。')
-      finishModel = () => { send('你想从哪里说起？"}'); stream.enqueue(encoder.encode('data: [DONE]\n\n')); stream.close() }
-    }}), {headers:{'Content-Type':'text/event-stream'}})
+  const order = []
+  t.mock.property(process, 'env', { ...process.env,
+    KANSHAN_CARD_MODEL_API_KEY: 'structured-test', KANSHAN_CARD_MODEL_BASE_URL: 'https://model.example/v1',
+    KANSHAN_CARD_MODEL_ID: 'test', KANSHAN_CARD_MODEL_JSON_SCHEMA: 'true',
   })
-  const input = request({requestId:'stream-sequence',content:'我们聊聊。'}, {cookie})
-  input.headers.set('Accept', 'application/x-ndjson')
-  const result = await handlers.POST(input)
-  assert.match(result.headers.get('content-type'), /ndjson/)
-  const reader = result.body.getReader()
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (new URL(url).pathname.includes('zhihu_search')) {
+      order.push('search')
+      return new Response(null, { status: 503 })
+    }
+    const body = JSON.parse(options.body)
+    if (body.response_format?.json_schema.name === 'kanshan_chat_search') {
+      order.push('plan')
+      return modelReply('{"query":"求职 投递"}')
+    }
+    order.push('plain')
+    return modelReply('可以先聊聊你主要在投哪类岗位。')
+  })
+  const hello = await data(await handlers.POST(request({
+    requestId: 'knowledge-hello', content: '你好！', useZhihuKnowledge: true,
+  }, { cookie })))
+  assert.equal(hello.assistantMessage.knowledgeStatus, 'skipped')
+  const result = await data(await handlers.POST(request({
+    requestId: 'knowledge-unavailable', content: '我最近在投简历但没回应，该怎么调整？', useZhihuKnowledge: true,
+  }, { cookie })))
+  assert.deepEqual(order, ['plain', 'plan', 'search', 'plain'])
+  assert.equal(result.assistantMessage.knowledgeStatus, 'unavailable')
+  assert.equal(result.assistantMessage.sources, undefined)
+})
+
+test('grounded replies emit verified prose before the final save', async t => {
+  const cookie = await sessionCookie()
+  t.mock.property(process, 'env', { ...process.env,
+    KANSHAN_CARD_MODEL_API_KEY: 'structured-test', KANSHAN_CARD_MODEL_BASE_URL: 'https://model.example/v1',
+    KANSHAN_CARD_MODEL_ID: 'test', KANSHAN_CARD_MODEL_JSON_SCHEMA: 'true',
+  })
+  const url = 'https://www.zhihu.com/question/12/answer/34'
+  let finish
+  const encode = new TextEncoder()
+  const encodeDelta = content => encode.encode('data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\n\n')
+  t.mock.method(globalThis, 'fetch', async (input, options) => {
+    if (new URL(input).pathname.includes('zhihu_search')) return Response.json({ Code: 0, Data: { Items: [
+      { Title: '求职投递做法', Url: url, ContentText: '记录目标岗位和每次投递后的反馈。' },
+    ] } })
+    const body = JSON.parse(options.body)
+    if (body.response_format?.json_schema.name === 'kanshan_chat_search') return modelReply('{"query":"求职 投递"}')
+    assert.equal(body.stream, true)
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(encodeDelta('{"citations":[{"number":1,"quote":"记录目标岗位和每次投递后的反馈"}],"answer":"先把'))
+        finish = () => {
+          controller.enqueue(encodeDelta('最近的投递记下来。"}'))
+          controller.enqueue(encode.encode('data: [DONE]\n\n'))
+          controller.close()
+        }
+      },
+    }), { headers: { 'Content-Type': 'text/event-stream' } })
+  })
+  const response = await handlers.POST(new Request('http://localhost/api/conversation', {
+    method: 'POST', headers: { cookie, Accept: 'application/x-ndjson', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestId: 'grounded-stream', useZhihuKnowledge: true, content: '投了好多简历都没回应' }),
+  }))
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+  const frames = []
   try {
-    const first = JSON.parse(new TextDecoder().decode((await reader.read()).value))
-    assert.deepEqual(first, {type:'preview',text:'可以慢慢聊。'})
-    finishModel()
-    finishModel = undefined
-    let tail = ''
-    for (;;) { const {done,value} = await reader.read(); if (done) break; tail += new TextDecoder().decode(value) }
-    const receipt = tail.trim().split('\n').map(JSON.parse).at(-1)
-    assert.equal(receipt.type,'final')
-    assert.equal(receipt.envelope.data.assistantMessage.content,'可以慢慢聊。你想从哪里说起？')
-  } finally { finishModel?.(); await reader.cancel() }
+    while (!frames.some(frame => frame.type === 'preview')) {
+      const { done, value } = await reader.read()
+      assert.equal(done, false)
+      frames.push(...value.trim().split('\n').map(JSON.parse))
+    }
+    assert.deepEqual(frames.map(frame => frame.stage ?? frame.text), ['searching', 'writing', '先把'])
+    const { store } = await import('../lib/store-instance.mjs')
+    assert.equal(store.getConversationTurn(cookie.split('=')[1], 'grounded-stream'), null)
+    finish()
+    for (;;) {
+      const chunk = await reader.read()
+      if (chunk.done) break
+      frames.push(...chunk.value.trim().split('\n').map(JSON.parse))
+    }
+    assert.equal(frames.at(-1).type, 'final')
+    const saved = frames.at(-1).envelope.data.assistantMessage
+    assert.equal(saved.content, '先把最近的投递记下来。')
+    assert.equal(saved.sources[0].url, url)
+  } finally {
+    await reader.cancel()
+  }
 })
