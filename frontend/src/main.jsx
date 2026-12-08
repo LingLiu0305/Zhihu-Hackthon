@@ -3,8 +3,8 @@ import { createRoot } from 'react-dom/client'
 import { SnowhouseProvider } from './state/store.jsx'
 import './styles/global.css'
 
-const classic = new URLSearchParams(window.location.search).get('view') === 'classic'
-const loadApp = classic ? import('./ClassicApp.jsx') : import('./App.jsx')
+// Use the verified server-backed workspace; presentation is migrated in its existing components.
+const loadApp = import('./ClassicApp.jsx')
 void loadApp.then(({ default: App }) => createRoot(document.getElementById('root')).render(
   <StrictMode>
     <SnowhouseProvider>

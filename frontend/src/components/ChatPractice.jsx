@@ -85,15 +85,22 @@ export function ChatPracticeList({ onOpen }) {
   ))
 }
 
-export function ChatPracticeDetail({ id, initialPractice, focusReview, prepareReview, finishReview, onJournalSaved, onOpenPractice, onExploration }) {
+export function ChatPracticeDetail({ id, initialPractice, externalStatus, recordRequest, focusReview, prepareReview, finishReview, onJournalSaved, onOpenPractice, onExploration }) {
   const [practice, setPractice] = useState(initialPractice)
   const [feedback, setFeedback] = useState(initialPractice?.feedback ?? '')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [saved, setSaved] = useState(false)
   const [editingFeedback, setEditingFeedback] = useState(false)
+  useEffect(() => {
+    if (externalStatus) setPractice(current => current ? { ...current, status: externalStatus } : current)
+  }, [externalStatus])
+  useEffect(() => { if (recordRequest) setEditingFeedback(true) }, [recordRequest])
   const feedbackField = useRef(null)
   const reviewHeading = useRef(null)
+  useEffect(() => {
+    if (recordRequest && editingFeedback) feedbackField.current?.focus()
+  }, [recordRequest, editingFeedback])
   const hasPractice = Boolean(practice)
   const hasFeedback = Boolean(practice?.feedback)
   useEffect(() => {

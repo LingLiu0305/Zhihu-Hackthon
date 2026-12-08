@@ -148,3 +148,29 @@ test('starting a send immediately clears the submitted draft while keeping the o
   assert.equal(sending.conversation.draft, '')
   assert.equal(sending.conversationStatus.pendingMessage.content, pending.content)
 })
+
+
+test('switching history does not move a failed request or draft into another conversation', () => {
+  const state = fresh()
+  const pending = { requestId: 'old-request', content: 'old pending', conversationId: 'conv_old', optimisticId: 'local-old' }
+  state.conversation = { ...state.conversation, conversationId: 'conv_old', draft: 'old draft' }
+  state.sessions = { conv_old: { draft: 'old draft', draftRevision: 2, readScrollTop: 120, pending } }
+  state.conversationStatus = { status: 'send_error', pendingMessage: pending, error: 'failed' }
+  const next = conversationReducer(state, { type: 'restore-success', conversationId: 'conv_other', messages: [serverAssistant('other-a')] })
+  assert.equal(next.conversation.draft, '')
+  assert.equal(next.conversationStatus.pendingMessage, null)
+  assert.equal(next.conversationStatus.status, 'ready')
+  assert.deepEqual(next.conversation.messages.map(m => m.messageId), ['other-a'])
+  assert.deepEqual(next.sessions.conv_old.pending, pending)
+  assert.equal(next.sessions.conv_old.draft, 'old draft')
+})
+
+test('restoring a known history item recovers only its own draft and reading position', () => {
+  const state = fresh()
+  state.conversation = { ...state.conversation, conversationId: 'conv_a', draft: 'a draft' }
+  state.sessions = { conv_a: { draft: 'a draft' }, conv_b: { draft: 'b draft', readScrollTop: 240, draftRevision: 7, pending: null } }
+  const next = conversationReducer(state, { type: 'restore-success', conversationId: 'conv_b', messages: [] })
+  assert.equal(next.conversation.draft, 'b draft')
+  assert.equal(next.conversation.readScrollTop, 240)
+  assert.equal(next.conversation.draftRevision, 7)
+})

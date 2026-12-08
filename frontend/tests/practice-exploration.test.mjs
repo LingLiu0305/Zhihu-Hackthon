@@ -125,3 +125,10 @@ test('归来倒计时文案与便签文案', () => {
     title: '看山采风回来了', text: '本次没有找到合适的知乎经验。',
   })
 })
+
+
+test('missing retrieval count is unknown rather than a fabricated zero result', () => {
+  assert.match(returnedExplorationNote(null, 0).text, /暂无数量/)
+  assert.doesNotMatch(returnedExplorationNote(null, 0).text, /没有找到/)
+  assert.match(returnedExplorationNote(0, 0).text, /没有找到/)
+})
