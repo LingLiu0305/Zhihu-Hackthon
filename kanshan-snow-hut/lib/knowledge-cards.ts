@@ -131,6 +131,7 @@ export function createSearchExcerptCards(
     condition: "原文未说明",
     reason: "知乎搜索摘要未经模型整理；具体做法和适用条件请打开原文核对。",
     sourceUrl: candidate.url,
+    sourceExcerpt: candidate.excerpt,
     demo: false,
   }));
 }
@@ -181,6 +182,7 @@ export async function curateKnowledgeCards(
       condition: item.condition,
       reason: item.reason,
       sourceUrl: source.url,
+      sourceExcerpt: source.excerpt,
       demo: false,
     };
   });

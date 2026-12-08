@@ -1,22 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { createRequire } from 'node:module'
 import test from 'node:test'
-import ts from 'typescript'
-
-const sourcePath = new URL('../lib/zhida.ts', import.meta.url)
-const tempDir = mkdtempSync(join(tmpdir(), 'kanshan-zhida-test-'))
-const compiledPath = join(tempDir, 'zhida.cjs')
-const source = readFileSync(sourcePath, 'utf8')
-const compiled = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-})
-writeFileSync(compiledPath, compiled.outputText)
-const { requestZhidaAnalysis, requestZhidaJson, ZhidaClientError } = createRequire(import.meta.url)(compiledPath)
-
-test.after(() => rmSync(tempDir, { recursive: true, force: true }))
+import { requestZhidaAnalysis, requestZhidaJson, ZhidaClientError } from '../lib/zhida.ts'
 
 const goal = { question: '尝试改变熬夜习惯', intent: '减少睡前刷屏并改善作息' }
 const selectedCards = [{

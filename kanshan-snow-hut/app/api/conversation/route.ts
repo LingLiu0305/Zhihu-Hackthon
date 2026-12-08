@@ -4,16 +4,8 @@ import { apiFailure, apiSuccess, isRecord, readJson } from "@/lib/api-response";
 import { store } from "@/lib/store-instance.mjs";
 import type { ConversationTurn } from "@/lib/store.mjs";
 import { requestZhidaContent, ZhidaClientError } from "@/lib/zhida";
-import type { ZhidaMessage } from "@/lib/zhida";
-
-const conversationIdPattern = /^conv_[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
-const maxInputLength = 2_000;
-const contextTurnLimit = 6;
-const conversationPrompt: ZhidaMessage = {
-  role: "system",
-  content:
-    "你是看山雪屋里的刘看山。用自然、简洁的中文接住用户正在聊的话题，参考已有对话。可以闲聊、讨论好奇的问题，也可以在用户主动求助时给出适当的帮助。沿着用户的语气和话题交流，允许用户改话题。避免把每次交流都变成行动计划、目标确认、实践汇报或保存提示。当前只有自然交流，不调用工具，不声称已经搜索知乎，不编造知乎来源或链接。只输出给用户看的回复正文。",
-};
+import { answerWithZhihu, practiceReplyGuidance, type AnswerStage } from "@/lib/conversation-knowledge";
+import { conversationIdPattern, maxInputLength, contextTurnLimit, conversationPrompt, suggestActions } from "@/lib/conversation";
 
 function notFound() {
   return apiFailure("CONVERSATION_NOT_FOUND", "找不到这段对话，可以开始新对话。", 404);
@@ -27,8 +19,9 @@ function turnResponse(turn: ConversationTurn, conversationId: string | undefined
   return apiSuccess({
     conversationId: turn.conversationId,
     requestId: turn.requestId,
-    userMessage: turn.userMessage,
+    userMessage: { ...turn.userMessage, requestId: turn.requestId },
     assistantMessage: turn.assistantMessage,
+    ...(turn.assistantMessage.suggestedActions && { suggestedActions: turn.assistantMessage.suggestedActions }),
   });
 }
 
@@ -47,7 +40,7 @@ export function GET(request: Request) {
   return attachSessionHeaders(response, session);
 }
 
-async function sendMessage(request: Request, sessionId: string) {
+async function sendMessage(request: Request, sessionId: string, onDelta?: (text: string) => void, onStage?: (stage: AnswerStage) => void, signal = request.signal) {
   const body = await readJson(request);
   if (!isRecord(body)) return apiFailure("BAD_REQUEST", "请求内容必须是 JSON 对象。");
 
@@ -77,7 +70,33 @@ async function sendMessage(request: Request, sessionId: string) {
     const userMessage = { messageId: randomUUID(), role: "user" as const, content, createdAt: new Date().toISOString() };
     const context = history.flatMap(turn => [turn.userMessage, turn.assistantMessage])
       .map(({ role, content }) => ({ role, content: content.slice(0, maxInputLength) }));
-    const answer = await requestZhidaContent([conversationPrompt, ...context, { role: "user", content }]);
+    const messages = [...context, { role: "user" as const, content }];
+    let practice = null;
+    if (body.practiceId !== undefined) {
+      if (typeof body.practiceId !== "string" || body.practiceId.length > 128) return apiFailure("BAD_REQUEST", "practiceId 无效。");
+      const linked = store.getNotebookItem(sessionId, "practice", body.practiceId);
+      if (!linked) return apiFailure("PRACTICE_NOT_FOUND", "找不到关联实践。", 404);
+      if (linked.status === "active" || linked.status === "paused") practice = { title: linked.title, action: linked.action };
+    }
+    const answerSignal = body.useZhihuKnowledge === true
+      ? AbortSignal.any([signal, AbortSignal.timeout(42_000)]) : signal;
+    const [reply, suggestedActions] = await Promise.all([
+      (async () => {
+        const knowledge = body.useZhihuKnowledge === true
+          ? await answerWithZhihu(messages, answerSignal, onDelta, onStage, history.at(-1)?.assistantMessage)
+          : undefined;
+        const { answer, ...metadata } = knowledge ?? {};
+        if (answer) return { content: answer, ...metadata };
+        onStage?.("writing");
+        const prompt = knowledge
+          ? { ...conversationPrompt, content: `${conversationPrompt.content}\n${practiceReplyGuidance(knowledge.practiceDecision)}` }
+          : conversationPrompt;
+        const content = await requestZhidaContent([prompt, ...messages], { onDelta, signal: answerSignal });
+        return { content: content.trim(), ...metadata };
+      })(),
+      body.includeSuggestedActions === true ? suggestActions(messages, practice, signal) : undefined,
+    ]);
+    signal.throwIfAborted();
     const saved = store.appendConversationTurn({
       sessionId,
       previousMessageId: history.at(-1)?.assistantMessage.messageId ?? null,
@@ -89,8 +108,9 @@ async function sendMessage(request: Request, sessionId: string) {
         assistantMessage: {
           messageId: randomUUID(),
           role: "assistant",
-          content: answer.trim(),
+          ...reply,
           createdAt: new Date().toISOString(),
+          ...(suggestedActions && { suggestedActions }),
         },
       },
     });
@@ -106,5 +126,39 @@ async function sendMessage(request: Request, sessionId: string) {
 
 export async function POST(request: Request) {
   const session = getAnonymousSession(request);
-  return attachSessionHeaders(await sendMessage(request, session.id), session);
+  const accept = request.headers.get("Accept") ?? "";
+  const sse = accept.includes("text/event-stream");
+  if (!sse && !accept.includes("application/x-ndjson")) {
+    return attachSessionHeaders(await sendMessage(request, session.id), session);
+  }
+  const encoder = new TextEncoder();
+  let cancelled = false;
+  const abort = new AbortController();
+  const signal = AbortSignal.any([request.signal, abort.signal]);
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const write = (type: string, frame: object) => {
+        if (cancelled) return;
+        const payload = JSON.stringify({ type, ...frame });
+        controller.enqueue(encoder.encode(sse ? `event: ${type}\ndata: ${payload}\n\n` : payload + "\n"));
+      };
+      let preview = "";
+      void sendMessage(request, session.id, delta => {
+        preview += delta;
+        if (sse) write("delta", { delta });
+        else write("preview", { text: preview });
+      }, stage => write("stage", { stage }), signal).then(async response => {
+        const envelope = await response.json();
+        write(sse ? (response.ok ? "done" : "error") : "final", { status: response.status, envelope,
+          ...(sse && response.ok ? envelope.data : {}) });
+      }).catch(() => write(sse ? "error" : "final", {
+        status: 500, envelope: { ok: false, data: null, error: { code: "SERVER_ERROR", message: "回复中断，请重试。" } },
+      })).finally(() => { if (!cancelled) controller.close(); });
+    },
+    cancel() { cancelled = true; abort.abort(); },
+  });
+  return attachSessionHeaders(new Response(stream, {
+    headers: { "Content-Type": sse ? "text/event-stream; charset=utf-8" : "application/x-ndjson; charset=utf-8",
+      "X-Accel-Buffering": "no" },
+  }), session);
 }

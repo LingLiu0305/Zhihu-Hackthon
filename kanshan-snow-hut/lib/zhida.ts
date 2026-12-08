@@ -1,3 +1,4 @@
+import { readCompletionStream } from "./completion-stream.mjs";
 import type { KnowledgeCard, SharedGoal } from "@/lib/demo-store";
 
 const ZHIDA_ENDPOINT = "https://developer.zhihu.com/v1/chat/completions";
@@ -34,6 +35,8 @@ type ZhidaInput = {
 export type ZhidaMessage = { role: "system" | "user" | "assistant"; content: string };
 
 export type ZhidaOptions = {
+  signal?: AbortSignal;
+  onDelta?: (text: string) => void;
   env?: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
 };
@@ -138,9 +141,10 @@ export async function requestZhidaContent(
         "X-Request-Timestamp": String(Math.floor(Date.now() / 1000)),
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ model, messages, stream: false }),
+      body: JSON.stringify({ model, messages, stream: Boolean(options.onDelta) }),
       cache: "no-store",
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
+        : AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch (error) {
     const timedOut =
@@ -170,6 +174,14 @@ export async function requestZhidaContent(
     );
   }
 
+  if (options.onDelta && response.body && response.headers.get("content-type")?.includes("text/event-stream")) {
+    try {
+      return await readCompletionStream(response.body, options.onDelta);
+    } catch {
+      throw new ZhidaClientError("RETRIEVE_FAILED", "知乎直答回复中断，请重试。", 502);
+    }
+  }
+
   let payload: unknown;
   try {
     payload = await response.json();
@@ -196,7 +208,9 @@ export async function requestZhidaContent(
     );
   }
 
-  return payload.choices[0].message.content;
+  const content = payload.choices[0].message.content;
+  options.onDelta?.(content);
+  return content;
 }
 
 export async function requestZhidaJson(

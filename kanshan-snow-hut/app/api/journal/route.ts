@@ -53,6 +53,18 @@ export async function POST(request: Request) {
     entryFields.map((field) => [field, entryValue[field]]),
   ) as JournalEntry;
   Object.assign(entry, { entryId });
+  if (typeof entryValue.attemptedAction === "string") Object.assign(entry, { attemptedAction: entryValue.attemptedAction });
+  for (const field of ["practiceId", "privateNote"] as const) {
+    const value = entryValue[field];
+    if (value === undefined) continue;
+    if (typeof value !== "string" || value.length > (field === "privateNote" ? 4000 : 128)) {
+      return attachSessionHeaders(apiFailure("BAD_REQUEST", `entry.${field} 格式无效。`), session);
+    }
+    if (field === "practiceId" && !store.getNotebookItem(session.id, "practice", value)) {
+      return attachSessionHeaders(apiFailure("PRACTICE_NOT_FOUND", "找不到关联实践。", 404), session);
+    }
+    Object.assign(entry, { [field]: value });
+  }
   if (exploreId) {
     const exploration = store.getExploration(session.id, exploreId);
     if (!exploration || exploration.status !== "returned") {

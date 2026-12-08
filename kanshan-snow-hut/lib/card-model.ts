@@ -1,3 +1,4 @@
+import { readCompletionStream } from "./completion-stream.mjs";
 import type { ZhidaMessage } from "@/lib/zhida";
 
 const REQUEST_TIMEOUT_MS = 25_000;
@@ -42,6 +43,8 @@ export class CardModelError extends Error {
 export type CardModelOptions = {
   env?: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
+  onPartialJson?: (json: string) => void;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -87,8 +90,14 @@ function parseContent(content: string): unknown {
   }
 }
 
-export async function requestCardModelJson(
+export function requestCardModelJson(messages: ZhidaMessage[], options: CardModelOptions = {}) {
+  return requestStructuredModelJson(messages, "kanshan_knowledge_cards", CARD_SCHEMA, options);
+}
+
+export async function requestStructuredModelJson(
   messages: ZhidaMessage[],
+  name: string,
+  schema: object,
   options: CardModelOptions = {},
 ): Promise<unknown> {
   const env = options.env ?? process.env;
@@ -104,14 +113,16 @@ export async function requestCardModelJson(
 
   const endpoint = endpointFromBase(baseUrl);
   const jsonSchemaEnabled = env.KANSHAN_CARD_MODEL_JSON_SCHEMA?.trim().toLowerCase() !== "false";
-  const body: Record<string, unknown> = { model, messages, stream: false };
+  const body: Record<string, unknown> = { model, messages, stream: Boolean(options.onPartialJson) };
   if (jsonSchemaEnabled) {
     body.response_format = {
       type: "json_schema",
-      json_schema: { name: "kanshan_knowledge_cards", strict: true, schema: CARD_SCHEMA },
+      json_schema: { name, strict: true, schema },
     };
   }
 
+  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
   let response: Response;
   try {
     response = await (options.fetchImpl ?? fetch)(endpoint, {
@@ -123,7 +134,7 @@ export async function requestCardModelJson(
       body: JSON.stringify(body),
       cache: "no-store",
       redirect: "error",
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal,
     });
   } catch (error) {
     const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
@@ -141,6 +152,16 @@ export async function requestCardModelJson(
     throw new CardModelError("RETRIEVE_FAILED", `知识卡模型暂不可用（HTTP ${response.status}）。`, 502);
   }
 
+  if (options.onPartialJson && response.body && response.headers.get("content-type")?.includes("text/event-stream")) {
+    const emit = options.onPartialJson;
+    let partial = "";
+    try {
+      const content = await readCompletionStream(response.body, delta => { partial += delta; emit(partial); });
+      return parseContent(content);
+    } catch {
+      throw new CardModelError("RETRIEVE_FAILED", "模型回复中断，请重试。", 502);
+    }
+  }
   let payload: unknown;
   try {
     payload = await response.json();

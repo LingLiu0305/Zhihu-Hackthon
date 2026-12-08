@@ -1,13 +1,12 @@
 import { useState } from 'react'
 import CardModeLabel from './CardModeLabel.jsx'
 
-export default function NotePanel({ onClose, note, fox, cards = { fox: [] }, error, onRetry, mock, feedback = '', onFeedback = () => {}, onGoBackpack, goal, cardMode }) {
+export default function NotePanel({ onClose, note, fox, cards = { fox: [] }, error, onRetry, mock, feedback = '', onFeedback = () => {}, onGoBackpack, goal, attemptedAction = '', cardMode }) {
   const [draft, setDraft] = useState(feedback)
   const sources = cards.fox || []
-  const method = '今晚12点把手机放到床够不到的地方。'
   return <div className="overlay" onClick={onClose}><section className="panel" onClick={e => e.stopPropagation()}><button className="close" onClick={onClose}>×</button><h2>看山的便签</h2>
     {mock && <p className="meta">模拟状态与演示数据</p>}
-    <div className="note-board"><b>共同目标：{goal?.question || '尝试改变熬夜习惯'}</b><p>实践方法：{method}</p>{note ? <>
+    <div className="note-board"><b>共同目标：{goal?.question || '尝试改变熬夜习惯'}</b><p>实际行动：{attemptedAction || '尚未填写，可在背包中记录。'}</p>{note ? <>
       <p>状态：{note.status === 'returned' ? '已归来' : note.status === 'error' ? '出错' : note.status === 'exploring' ? '正在探索' : note.status}</p>
       <p>当前任务：{note.currentTask || '—'}</p><p>地点：{note.location || '—'}</p>{note.status === 'returned' && <CardModeLabel cardMode={cardMode}/>}
       <p>真实检索卡片数：{typeof note.cardsFound === 'number' && Number.isFinite(note.cardsFound) && note.cardsFound >= 0 ? note.cardsFound : '暂无数量'}</p>

@@ -1,14 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { useSnowhouse } from './state/store.jsx'
-import { Action, Panel } from './state/machine.js'
+import { Action } from './state/machine.js'
 import * as api from './services/api.js'
-import Scene from './components/Scene.jsx'
-import ChatPanel from './components/ChatPanel.jsx'
-import NotePanel from './components/NotePanel.jsx'
-import BackpackPanel from './components/BackpackPanel.jsx'
-import JournalPanel from './components/JournalPanel.jsx'
+import SnowhouseApp from './hig/SnowhouseApp.jsx'
 
 const ACTIVE_EXPLORE_KEY = 'kanshan-active-exploration-v1'
+
 function readActiveExplore() {
   try {
     const value = JSON.parse(localStorage.getItem(ACTIVE_EXPLORE_KEY) || 'null')
@@ -17,197 +14,168 @@ function readActiveExplore() {
     return null
   }
 }
+
 function writeActiveExplore(value) {
-  try { localStorage.setItem(ACTIVE_EXPLORE_KEY, JSON.stringify(value)) } catch {}
+  try {
+    if (value) localStorage.setItem(ACTIVE_EXPLORE_KEY, JSON.stringify(value))
+    else localStorage.removeItem(ACTIVE_EXPLORE_KEY)
+  } catch {}
 }
 
 export default function App() {
   const { state, dispatch } = useSnowhouse()
-  const task = useRef(null)
-  const generation = useRef(0)
-  const restoreStarted = useRef(false)
-  const analysisToken = useRef(0)
-  const [stage, setStage] = useState('idle')
-  const [goalDraft, setGoalDraft] = useState(null)
-  const [error, setError] = useState('')
-  const [feedback, setFeedback] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [analysisRevision, setAnalysisRevision] = useState(0)
-  const [analysisFeedback, setAnalysisFeedback] = useState('')
+  const taskRef = useRef(null)
+  const generationRef = useRef(0)
+  const lastTopicRef = useRef('阅读和休息如何不被打断')
+  const activeExploreRef = useRef(null)
 
-  const cancel = () => { task.current?.abort(); task.current = null; generation.current++ }
-  const invalidateAnalysis = () => {
-    analysisToken.current++
-    setAnalysisRevision(value => value + 1)
-    setAnalysisFeedback('')
-    dispatch({ type: 'INVALIDATE_ANALYSIS' })
-    setStage(current => current === 'analyzing' || current === 'analyzed' ? 'returned' : current)
-  }
-  const updateFeedback = value => {
-    if (value !== feedback) { setFeedback(value); invalidateAnalysis() }
+  const cancelPoll = () => {
+    taskRef.current?.abort()
+    taskRef.current = null
+    generationRef.current++
   }
 
+  // 页面隐藏或卸载时取消旧轮询（API.md 契约）
   useEffect(() => {
-    const abortOnLeave = () => task.current?.abort()
+    const abortOnLeave = () => taskRef.current?.abort()
     window.addEventListener('pagehide', abortOnLeave)
-    return () => { window.removeEventListener('pagehide', abortOnLeave); task.current?.abort() }
+    return () => {
+      window.removeEventListener('pagehide', abortOnLeave)
+      taskRef.current?.abort()
+    }
   }, [])
+
+  const startExplore = useCallback(
+    async (question, savedPointer = null) => {
+      const clean = String(question || '').trim() || '阅读和休息如何不被打断'
+      lastTopicRef.current = clean
+      cancelPoll()
+      function remember(pointer) {
+        activeExploreRef.current = pointer
+        if (!api.USE_MOCK) writeActiveExplore(pointer)
+      }
+      remember(savedPointer)
+      const genId = ++generationRef.current
+      const controller = new AbortController()
+      taskRef.current = controller
+      dispatch({ type: 'CLEAR_ROUND' })
+      dispatch({ type: Action.DEPART })
+      try {
+        let pointer = savedPointer
+        if (!pointer) {
+          const goalRes = await api.postGoal({ question: clean })
+          if (genId !== generationRef.current || controller.signal.aborted) return
+          const goal = goalRes.goal || { question: clean, intent: clean, originalAnswerUrl: null }
+          pointer = { version: 1, requestId: crypto.randomUUID(), exploreId: null, goal }
+          remember(pointer)
+        }
+        dispatch({ type: Action.SET_GOAL, goal: pointer.goal })
+        let { exploreId } = pointer
+        if (!exploreId) {
+          const accepted = await api.postExplore({ goal: pointer.goal, requestId: pointer.requestId })
+          if (genId !== generationRef.current || controller.signal.aborted) return
+          exploreId = accepted.exploreId
+          remember({ ...pointer, exploreId })
+        }
+        dispatch({ type: 'SET_EXPLORE_ID', exploreId })
+        const result = await api.pollStatus({
+          exploreId,
+          signal: controller.signal,
+          onStep: (note) => {
+            if (genId === generationRef.current) {
+              if (note.goal) dispatch({ type: Action.SET_GOAL, goal: note.goal })
+              dispatch({ type: Action.UPDATE_NOTE, note })
+            }
+          },
+        })
+        if (genId !== generationRef.current) return
+        remember(null)
+        dispatch({ type: Action.RETURN, cards: result.cards, cardMode: result.cardMode })
+        dispatch({ type: Action.UPDATE_NOTE, note: { cardsFound: result.cardsFound } })
+      } catch (e) {
+        if (genId === generationRef.current && e.name !== 'AbortError') {
+          if (activeExploreRef.current && ['EXPLORE_FAILED', 'INVALID_EXPLORE_ID'].includes(e.code)) {
+            remember({ ...activeExploreRef.current, failed: true })
+          }
+          dispatch({ type: Action.SET_ERROR, error: e.message })
+        }
+      } finally {
+        if (genId === generationRef.current) taskRef.current = null
+      }
+    },
+    [dispatch]
+  )
 
   useEffect(() => {
     let active = true
-    api.getJournal().then(async journal => {
+    const generation = generationRef.current
+    api.getJournal().then(journal => {
       if (!active) return
       dispatch({ type: 'LOAD_JOURNAL', journal })
-      if (api.USE_MOCK || restoreStarted.current) return
+      if (api.USE_MOCK || generationRef.current !== generation) return
       const pointer = readActiveExplore()
-      if (!pointer) return
-      restoreStarted.current = true
-      const generationId = ++generation.current
-      const controller = new AbortController()
-      task.current = controller
-      setError('')
-      setStage('exploring')
-      setGoalDraft({ goal: pointer.goal, tasks: {} })
-      dispatch({ type: Action.SET_GOAL, goal: pointer.goal })
-      dispatch({ type: 'CLEAR_ROUND' })
-      dispatch({ type: Action.DEPART })
-      dispatch({ type: Action.OPEN_PANEL, panel: Panel.NOTE })
-      try {
-        let exploreId = pointer.exploreId
-        if (!exploreId) {
-          const accepted = await api.postExplore({ goal: pointer.goal, requestId: pointer.requestId })
-          if (!active || generationId !== generation.current) return
-          exploreId = accepted.exploreId
-          writeActiveExplore({ ...pointer, exploreId })
-        }
-        dispatch({ type: 'SET_EXPLORE_ID', exploreId })
-        const result = await api.pollStatus({ exploreId, signal: controller.signal, onStep: note => {
-          if (generationId === generation.current) {
-            if (note.goal) dispatch({ type: Action.SET_GOAL, goal: note.goal })
-            dispatch({ type: Action.UPDATE_NOTE, note })
-          }
-        } })
-        if (!active || generationId !== generation.current) return
-        dispatch({ type: Action.RETURN, cards: result.cards, cardMode: result.cardMode })
-        dispatch({ type: Action.UPDATE_NOTE, note: { cardsFound: result.cardsFound } })
-        setStage('returned')
-      } catch (e) {
-        if (active && generationId === generation.current && e.name !== 'AbortError') {
-          setError(`检索失败：${e.message}`)
-          dispatch({ type: Action.SET_ERROR, error: e.message })
-          setStage('error')
-        }
-      } finally {
-        if (generationId === generation.current) task.current = null
-      }
-    }).catch(e => { if (active) setError(`手账读取失败：${e.message}`) })
+      if (pointer) void startExplore(pointer.goal.question, pointer)
+    }).catch(() => {})
     return () => { active = false }
-  }, [dispatch])
+  }, [dispatch, startExplore])
 
-  const startGoal = useCallback(async ({ question, link }) => {
-    if (!question.trim() || stage === 'goal-loading') return
-    cancel()
-    invalidateAnalysis()
-    const generationId = ++generation.current
-    setError('')
-    setStage('goal-loading')
-    try {
-      const result = await api.postGoal({ question: question.trim(), link })
-      if (generationId !== generation.current) return
-      setGoalDraft(result)
-      setStage('goal-ready')
-    } catch (e) {
-      if (generationId === generation.current) { setError(`目标确认失败：${e.message}`); setStage('idle') }
-    }
-  }, [stage])
+  const retryExplore = useCallback(() => {
+    const pointer = activeExploreRef.current ?? readActiveExplore()
+    const next = pointer?.failed
+      ? { ...pointer, requestId: crypto.randomUUID(), exploreId: null, failed: false }
+      : pointer
+    return startExplore(next?.goal.question || lastTopicRef.current, next)
+  }, [startExplore])
 
-  const explore = useCallback(async () => {
-    if (!goalDraft || stage === 'exploring' || task.current) return
-    invalidateAnalysis()
-    setAnalysisFeedback('')
-    setFeedback('')
-    const generationId = ++generation.current
-    const controller = new AbortController()
-    task.current = controller
-    const requestId = crypto.randomUUID()
-    const pointer = { version: 1, requestId, exploreId: null, goal: goalDraft.goal }
-    if (!api.USE_MOCK) writeActiveExplore(pointer)
-    setError('')
-    setStage('exploring')
-    dispatch({ type: 'CLEAR_ROUND' })
-    dispatch({ type: Action.SET_GOAL, goal: goalDraft.goal })
-    dispatch({ type: Action.DEPART })
-    dispatch({ type: Action.OPEN_PANEL, panel: Panel.NOTE })
-    try {
-      const { exploreId } = await api.postExplore({ goal: goalDraft.goal, requestId })
-      if (generationId !== generation.current) return
-      if (!api.USE_MOCK) writeActiveExplore({ ...pointer, exploreId })
-      dispatch({ type: 'SET_EXPLORE_ID', exploreId })
-      const result = await api.pollStatus({ exploreId, signal: controller.signal, onStep: note => {
-        if (generationId === generation.current) dispatch({ type: Action.UPDATE_NOTE, note })
-      } })
-      if (generationId !== generation.current) return
-      dispatch({ type: Action.RETURN, cards: result.cards, cardMode: result.cardMode })
-      dispatch({ type: Action.UPDATE_NOTE, note: { cardsFound: result.cardsFound } })
-      setStage('returned')
-    } catch (e) {
-      if (generationId === generation.current && e.name !== 'AbortError') {
-        setError(`检索失败：${e.message}`)
-        dispatch({ type: Action.SET_ERROR, error: e.message })
-        setStage('error')
-      }
-    } finally {
-      if (generationId === generation.current) task.current = null
-    }
-  }, [goalDraft, stage, dispatch])
+  const validateZhihuUrl = useCallback(async (link) => {
+    const res = await api.postGoal({ question: '查看知乎回答并整理实践', link })
+    return res?.goal || { originalAnswerUrl: link }
+  }, [])
 
-  const analyze = async text => {
-    if (!text.trim()) return
-    const token = ++analysisToken.current
-    setFeedback(text)
-    setError('')
-    setAnalysisFeedback('')
-    setAnalysisRevision(value => value + 1)
-    setStage('analyzing')
-    dispatch({ type: 'INVALIDATE_ANALYSIS' })
-    const ids = state.selected.fox.filter(id => state.cards.fox.some(card => card.id === id))
-    const userNotes = state.selected.user.map(id => state.cards.user.find(card => card.id === id)).filter(Boolean).map(card => card.note ? `${card.title}：${card.note}` : card.title)
-    const feedbackWithCards = [text.trim(), ...(userNotes.length ? [`用户侧卡片补充：${userNotes.join('；')}`] : [])].join('\n')
-    try {
-      const result = await api.postExchange({ exploreId: state.exploreId, feedback: feedbackWithCards, selectedCardIds: ids, goal: state.goal })
-      if (token !== analysisToken.current) return
-      setAnalysisFeedback(feedbackWithCards)
-      dispatch({ type: Action.SET_ANALYSIS, analysis: { text: result.analysis, suggestion: result.suggestion, reason: result.reason, usedCardIds: result.usedCardIds || [], demo: result.demo === true } })
-      setStage('analyzed')
-    } catch (e) {
-      if (token === analysisToken.current) { setError(`分析失败：${e.message}`); setStage('returned') }
-    }
-  }
+  const runExchange = useCallback(
+    async ({ feedback, attemptedAction, goal }) => {
+      if (!state.exploreId) throw new Error('当前轮次无采风 exploreId')
+      const ids = (state.cards.fox || []).slice(0, 2).map((c) => c.id)
+      return api.postExchange({
+        exploreId: state.exploreId,
+        feedback,
+        selectedCardIds: ids,
+        goal: goal || state.goal,
+        attemptedAction,
+      })
+    },
+    [state.exploreId, state.cards.fox, state.goal]
+  )
 
-  const save = async entry => {
-    if (saving || !entry.next?.trim()) return false
-    setSaving(true)
-    setError('')
-    try {
-      await api.postJournal({ entry })
-      dispatch({ type: Action.SAVE_JOURNAL, entry })
-      setStage('saved')
-      return true
-    } catch (e) {
-      setError(`保存失败：${e.message}`)
-      return false
-    } finally { setSaving(false) }
-  }
+  const syncJournal = useCallback(
+    async ({ entryId, entry }) => {
+      const result = await api.postJournal({
+        entry: { ...entry, entryId },
+        entryId,
+        exploreId: state.exploreId || undefined,
+        usedCardIds: [],
+      })
+      const savedEntry = result?.entry || { ...entry, entryId }
+      dispatch({ type: Action.SAVE_JOURNAL, entry: savedEntry })
+      return savedEntry
+    },
+    [dispatch, state.exploreId]
+  )
 
-  const retry = () => explore()
-  const open = panel => dispatch({ type: Action.OPEN_PANEL, panel })
-  const close = () => dispatch({ type: Action.CLOSE_PANEL })
-  const toggleCard = (side, id) => { invalidateAnalysis(); dispatch({ type: Action.TOGGLE_CARD, side, id }) }
-
-  return <div className="stage"><div className="status-bar">{api.USE_MOCK ? '模拟模式' : '已连接后端（服务可能返回演示数据）'}{state.loading ? ' · 处理中' : ''}</div><Scene fox={state.fox} onOpen={open}/>
-    {state.panel === Panel.CHAT && <ChatPanel onClose={close} onConfirm={startGoal} loading={stage === 'goal-loading'} exploring={stage === 'exploring'} goalDraft={goalDraft} onExplore={explore} error={error}/>}
-    {state.panel === Panel.NOTE && <NotePanel cardMode={state.cardMode} onClose={close} note={state.note} fox={state.fox} cards={state.cards} error={error} onRetry={retry} mock={api.USE_MOCK} feedback={feedback} onFeedback={updateFeedback} goal={state.goal} onGoBackpack={() => open(Panel.BACKPACK)}/>}
-    {state.panel === Panel.BACKPACK && <BackpackPanel cardMode={state.cardMode} onClose={close} fox={state.fox} cards={state.cards} selected={state.selected} analysis={stage === 'analyzed' ? state.analysis : null} analysisRevision={analysisRevision} analysisFeedback={analysisFeedback} loading={stage === 'analyzing'} saving={saving} feedback={feedback} onFeedback={updateFeedback} onToggle={toggleCard} onSubmit={analyze} onSave={save} error={error} goal={state.goal}/>}
-    {state.panel === Panel.JOURNAL && <JournalPanel onClose={close} journal={state.journal} showSaved={stage === 'saved'} onReset={() => { cancel(); invalidateAnalysis(); try { localStorage.removeItem(ACTIVE_EXPLORE_KEY) } catch {} dispatch({ type: Action.RESET }); setStage('idle'); setGoalDraft(null); setFeedback('') }} mock={api.USE_MOCK}/>}
-  </div>
+  return (
+    <SnowhouseApp
+      foxStatus={state.fox}
+      exploreId={state.exploreId}
+      exploreNote={state.note}
+      exploreCards={state.cards.fox || []}
+      exploreCardMode={state.cardMode}
+      exploreError={state.error || ''}
+      legacyJournal={state.journal}
+      onStartExplore={startExplore}
+      onRetryExplore={retryExplore}
+      onValidateZhihuUrl={validateZhihuUrl}
+      onRunExchange={runExchange}
+      onSyncJournal={syncJournal}
+    />
+  )
 }

@@ -1,6 +1,9 @@
 import { createStore } from './store.mjs'
 
-const globalStore = globalThis
-globalStore.__kanshanSqliteStore ??= createStore()
-
-export const store = globalStore.__kanshanSqliteStore
+export const store = new Proxy({}, {
+  get(_target, property) {
+    // Next inspects route modules during builds without serving requests.
+    globalThis.__kanshanSqliteStore ??= createStore()
+    return Reflect.get(globalThis.__kanshanSqliteStore, property)
+  },
+})

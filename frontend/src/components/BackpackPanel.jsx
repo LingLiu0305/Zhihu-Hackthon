@@ -12,7 +12,7 @@ function Card({ data, on, onClick }) {
   </button>
 }
 
-export default function BackpackPanel({ onClose, fox, cards, selected, analysis, analysisRevision, analysisFeedback, loading, saving, onToggle, onSubmit, onSave, feedback, onFeedback, error, goal, cardMode }) {
+export default function BackpackPanel({ onClose, fox, cards, selected, analysis, analysisRevision, analysisFeedback, loading, saving, onToggle, onSubmit, onSave, feedback, onFeedback, error, goal, cardMode, attemptedAction, onAttemptedAction }) {
   const [next, setNext] = useState('')
   useEffect(() => { setNext(analysis?.suggestion || '') }, [analysisRevision, analysis?.suggestion])
   const ready = [FoxStatus.RETURNED, FoxStatus.EXCHANGING, FoxStatus.SAVED].includes(fox)
@@ -20,7 +20,7 @@ export default function BackpackPanel({ onClose, fox, cards, selected, analysis,
 
   return <div className="overlay" onClick={onClose}><section className="panel" onClick={e => e.stopPropagation()}><button className="close" onClick={onClose}>×</button><h2>背包与反馈</h2>
     {!ready && <p>看山还在探索。你可以先到便签记录今晚的实践。</p>}
-    <p><b>共同目标：</b>{goal?.question || '尝试改变熬夜习惯'}</p><p><b>实践方法：</b>今晚12点把手机放到床够不到的地方。</p>
+    <p><b>共同目标：</b>{goal?.question || '尝试改变熬夜习惯'}</p><label>你实际尝试了什么<textarea rows={2} value={attemptedAction} onChange={e => onAttemptedAction(e.target.value)} placeholder="可填写今晚实际尝试的行动" /></label>
     <div className="row"><button className="btn btn--ghost" onClick={() => onFeedback('放远手机后换平板继续刷')}>反馈 A：换平板继续刷</button><button className="btn btn--ghost" onClick={() => onFeedback('没刷手机，但作业做到凌晨一点')}>反馈 B：作业做到凌晨一点</button></div>
     <label>今晚的实践反馈<textarea rows={3} value={feedback} onChange={e => onFeedback(e.target.value)} placeholder="记录实际情况" /></label>
     {error && <p className="error-box">{error}</p>}

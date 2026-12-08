@@ -10,12 +10,14 @@ export type ZhihuSearchCandidate = {
   title: string;
   excerpt: string;
   url: string;
+  author?: string;
 };
 
 type ZhihuItem = {
   Title?: unknown;
   Url?: unknown;
   ContentText?: unknown;
+  AuthorName?: unknown;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -59,12 +61,13 @@ function mapItem(item: ZhihuItem): Omit<ZhihuSearchCandidate, "sourceId"> | null
     title,
     excerpt: excerpt.slice(0, 1_200),
     url: sourceUrl,
+    ...(typeof item.AuthorName === "string" && cleanText(item.AuthorName) && { author: cleanText(item.AuthorName).slice(0, 100) }),
   };
 }
 
 export async function searchZhihuCandidates(
   goal: SharedGoal,
-  options: { env?: NodeJS.ProcessEnv; fetchImpl?: typeof fetch } = {},
+  options: { env?: NodeJS.ProcessEnv; fetchImpl?: typeof fetch; signal?: AbortSignal } = {},
 ): Promise<ZhihuSearchCandidate[]> {
   const accessSecret = (options.env ?? process.env).ZHIHU_ACCESS_SECRET?.trim();
   if (!accessSecret) {
@@ -75,6 +78,8 @@ export async function searchZhihuCandidates(
   url.searchParams.set("Query", `${goal.question} ${goal.intent}`.trim());
   url.searchParams.set("Count", "5");
 
+  const timeout = AbortSignal.timeout(SEARCH_TIMEOUT_MS);
+  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
   let response: Response;
   try {
     response = await (options.fetchImpl ?? fetch)(url, {
@@ -85,7 +90,7 @@ export async function searchZhihuCandidates(
         "Content-Type": "application/json",
       },
       cache: "no-store",
-      signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
+      signal,
     });
   } catch {
     throw new Error("暂时无法连接知乎搜索服务，请稍后重试。");

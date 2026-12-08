@@ -31,7 +31,7 @@
 { "conversationId": "conv_服务端返回的UUID", "requestId": "另一条消息的 UUID", "content": "你也喜欢这种声音吗？" }
 ```
 
-成功时 `data` 返回 `{ conversationId, requestId, userMessage, assistantMessage }`。两条消息各有 `{ messageId, role, content, createdAt }`，角色分别为 `user` 和 `assistant`，时间为 ISO 8601 UTC。回复为正文字符串，前端按文本渲染。服务端保存整轮消息后才返回成功，对话存在 SQLite，前端可保存 ID 以恢复历史。模型每次接收最近 6 个已完成的往返和当前消息，历史消息送入模型时每条最多 2000 个字符。
+成功时 `data` 返回 `{ conversationId, requestId, userMessage, assistantMessage }`。两条消息各有 `{ messageId, role, content, createdAt }`，角色分别为 `user` 和 `assistant`，时间为 ISO 8601 UTC；`userMessage` 另带本轮 `requestId`。`GET /api/conversation?id=...` 恢复的每条用户消息也包含其 `requestId`，供前端刷新后核对待确认发送是否已提交。回复为正文字符串，前端按文本渲染。服务端保存整轮消息后才返回成功，对话存在 SQLite，前端可保存 ID 以恢复历史。模型每次接收最近 6 个已完成的往返和当前消息，历史消息送入模型时每条最多 2000 个字符。
 
 - `content` 去首尾空白后为 1–2000 个字符，`requestId` 为 1–128 个字符。每条新消息使用新 ID，同一条消息重试原样重发，包括首次请求仍省略对话 ID。成功的请求重复发送会返回原来的消息 ID。
 - 同一对话逐条发送。HTTP 409 / `CONVERSATION_CHANGED` 表示另一条消息已写入，先 GET 最新对话，再用原请求重试。HTTP 409 / `REQUEST_CONFLICT` 表示同一请求 ID 被用于其他内容或对话。编辑失败消息后再次发送时，生成新请求 ID。
@@ -213,5 +213,56 @@ HTTP 错误或统一包 `ok: false` 时前端显示 `error.message`；错误码�
 - `/api/exchange` 默认调用知乎直答 `zhida-fast-1p5`，读取本轮目标、反馈和已选卡片；通过 `ZHIHU_ZHIDA_MODEL` 配置模型。`ZHIHU_ZHIDA_MODE=demo` 才会启用规则样例，返回 `demo: true`；真实服务失败不会回退到样例。
 - 服务端在 `kanshan-snow-hut/.env.local` 读取 `ZHIHU_ACCESS_SECRET`；可用 `ZHIHU_ZHIDA_MODEL` 切换模型、`ZHIHU_ZHIDA_MODE=demo` 显式打开规则样例。前端本地样例模式仍由 `frontend/.env.local` 的 `VITE_USE_MOCK` 控制。
 - 匿名会话 Cookie 有效期 30 天；SQLite 按会话隔离探索和手账。服务重启后数据保留，匿名会话无法访问其他会话的探索或手账。
-- 前端在请求前保存 requestId 和目标，取得 exploreId 后保存恢复指针；重新打开页面会先初始化手账会话，再恢复探索轮询。页面关闭不取消服务端 worker。
+- 前端在请求前保存 requestId 和目标，取得 exploreId 后保存恢复指针。重新打开页面或页面等待超时后重试时，继续查询原任务。服务端明确返回失败或任务失效后，重试才用原目标提交新任务。页面关闭不取消服务端 worker。
 - SQLite 需要 Node 24 长驻 API、worker 和共同持久卷。部署使用短生命周期函数或临时文件系统时，当前方案不能提供持久化保证。
+
+## HIG 前端联调接口
+
+这些接口沿用统一响应包和当前浏览器的匿名 Cookie。所有对话、实践、问题和手帐均按匿名会话隔离。换设备或清除 Cookie 后，服务端无法找回原匿名会话。浏览器已有的本地数据需要前端另行迁移。
+
+### 对话与计划
+
+| 方法与路径 | 请求与响应 |
+|---|---|
+| `GET /api/conversations` | 按最后回复时间倒序返回 `conversations[{conversationId,title,preview,turnCount,updatedAt}]`。有对话主题时，`title` 和 `preview` 分别为主题标题和摘要。旧记录缺少主题时使用首条用户消息。支持 `limit`（默认 30，上限 100）和 `offset`，返回 `nextOffset` 或 `null`。 |
+| `POST /api/conversation/regenerate` | 传 `{conversationId,requestId}`。保留最新一轮的用户消息，替换看山回复并返回这一轮。重复提交相同请求 ID 返回同一次生成结果，对话已更新时返回 409。 |
+| `POST /api/conversation/experience` | 传 `{conversationId?,experience:{id?,exploreId?,title?,summary?},practice?}`。从当前会话的原对话和选中经验生成开场解读，返回 `{content,basis}`，`basis` 为 `excerpt` 或 `summary`。解读供打开经验时显示，不写入正式聊天轮次，也不修改实践。 |
+| `POST /api/conversation` | 原 JSON 契约继续可用。传 `includeSuggestedActions: true` 让模型根据上下文返回 `suggestedActions`，每项含 `type`、`label`，问题或反馈带 `payload.text`。可传当前 `practiceId`，启用与该实践相关的反馈及调整建议。可用类型为 `create_plan`、`adjust_plan`、`save_question`、`save_feedback`。没有明确意图或识别服务不可用时返回空数组。建议不会自动保存数据。 |
+| `POST /api/plan-draft` | 传 `{mode,messages,practice?,multiStage?,firstAction?}`。取最近 10 条对话，优先使用已配置的结构化模型。`create` 返回 `{title,goal,action,period,frequency}`。单阶段缺少周期或记录时机时，默认先试一次、尝试后记录。`multiStage: true` 时也返回 `stages[{name,goal,action,period}]`。`adjust` 需传已有 `practice.action`，返回 `{action,reason,changeLabel}`。每个匿名会话每分钟最多 8 次，超限返回 429。 |
+
+HIG 发送聊天消息时带 `useZhihuKnowledge: true`。可检索的问题会先根据上下文提炼通用关键词，查找知乎摘录，再结合相关内容回答。`assistantMessage.sources` 仅保存本轮采用且能在摘录中验证的 `{title,url,quote}`。`assistantMessage.knowledgeStatus` 为 `used`、`skipped`、`no_match` 或 `unavailable`，与消息一起保存并可从历史恢复。
+
+`assistantMessage.conversationTopic` 为可选的 `{title,summary}`，基于上下文与上一次主题整理，随回复保存。HIG 的对话历史和「记为我的问题」共用此主题。新记录保存会话 ID，可从问题详情继续原对话。
+
+`assistantMessage.practiceDecision` 可选。`{kind:"clarify",question}` 引导看山在回复里问一个关键问题。`{kind:"offer",firstAction}` 表示当前信息足够试一小步，前端可在回复完成后展示整理入口。`{kind:"draft",firstAction}` 表示用户已明确要求制定计划，前端自动调用 `/api/plan-draft` 生成待确认卡。两种入口均可传入 `firstAction`，由用户确认后才开始实践。
+
+对话发送使用 `Accept: text/event-stream` 时，逐段收到 `event: delta`，数据为 `{type:"delta",delta}`。成功由 `event: done` 返回完整消息与标准响应包，失败由 `event: error` 返回 `status` 和 `envelope`。流式 HTTP 状态为 200，前端需读取终态事件判断成败。若模型只返回完整 JSON，则收到一个包含完整文本的 delta。使用 `Accept: application/x-ndjson` 时，逐行返回累计文本 `preview` 和带响应包的 `final`。两种流协议都支持 `stage` 事件（`searching` / `writing`）；检索依据核验通过后开始传输正文。中途取消会停止本次生成，恢复对话时以已保存的最终消息为准。
+
+### 实践与手帐
+
+`POST /api/share-draft` 接收 `{topic,goal,actualAction,records,assessment,attempted}`，产出可编辑的第一人称分享标题和正文 `{title,body}`。仅使用列出的实践字段，要求至少有一条实际做法或实践记录。接口只生成草稿。
+
+| 方法与路径 | 请求与响应 |
+|---|---|
+| `GET /api/practices` | 返回 `{practices}`，可按 `?status=ready\|active\|paused\|ended` 筛选。 |
+| `POST /api/practices` | 传 `{title,goal,action,period?,frequency?,status?,source?,conversationId?,stages?,id?}`，返回 `{practice}`。状态默认 `ready`，也可直接设为 `active`。带稳定的 `id` 可安全重试创建。 |
+| `PATCH /api/practices/:id` | 更新标题、目标、周期、频率、提醒、草稿，或开始、搁置、继续实践。已开始的行动方案通过 `adjust` 修改，结束通过 `review`。 |
+| `DELETE /api/practices/:id` | 删除未开始的实践，返回 `{deleted:true}`。 |
+| `POST /api/practices/:id/records` | 传 `{text,version?,id?}`，返回 `{practice,record}`。以同一反馈 ID 重试不会追加重复记录。 |
+| `POST /api/practices/:id/adjust` | 传 `{action,reason,changeLabel?}`，返回新版 `{practice}`。服务端保留旧行动和调整原因，实践状态维持进行中或搁置。 |
+| `POST /api/practices/:id/review` | 传 `{summary,attempted,result,next}`，同一事务中结束实践并写入手帐，返回 `{practice,journalEntryId}`。再次请求返回原手帐编号。 |
+| `PATCH /api/journal/:entryId` | 传 `{summary?,privateNote?}`，返回 `{entry}`。总结同时更新兼容字段 `analysis`。私人感想单列，公开预览仅应读取公开字段。 |
+| `DELETE /api/journal/:entryId` | 删除指定手帐，返回 `{deleted:true}`。 |
+
+### 背包、采风与陪伴
+
+| 方法与路径 | 请求与响应 |
+|---|---|
+| `GET /api/questions` | 返回 `{questions}`。支持 `?status=all\|recorded\|pending\|archived`。 |
+| `POST /api/questions` | 传 `{text,originMessage?,conversationId?,linkedPracticeId?,status?,id?}`，返回 `{question}`。 |
+| `PATCH /api/questions/:id` | 传 `{text?,status?,linkedPracticeId?}`，返回 `{question}`。支持归档或恢复。 |
+| `POST /api/explore` | 原请求可追加 `practiceId` 和 `topic`。传实践 ID 时须属于当前会话。worker 可通过 `EXPLORE_MIN_DELAY_MS` 设置最早开始时间，默认 0 毫秒。 |
+| `GET /api/experiences` | 返回 `{cards,activeTasks}`。卡片含 `id,sourceCardId,exploreId,practiceId,topic,seen,hidden,broughtAt`。 |
+| `PATCH /api/experiences/:cardId` | 传 `{seen?,hidden?}`，返回 `{card}`。路径使用 GET 返回的完整 `id`，引用采风原卡时用 `sourceCardId`。 |
+| `POST /api/zhihu/parse` | 传 `{url}`。使用知乎搜索返回的同一条回答，返回 `{url,title,author,summary}`。作者或摘要未提供时为 `null`，搜索未命中精确回答时返回 404，前端可保留原链接。 |
+| `GET /api/companion/status` | 返回 `{greetings,carePrompt}`。根据当前实践和未读采风卡返回文案。进行中实践超过三天未记录时可返回 `{practiceId,message}`，其余情况为 `null`。 |
