@@ -122,12 +122,6 @@ export async function POST(request: Request) {
   if (mode === "adjust" && (!practice || !cleanStr(practice.action, 300))) {
     return attachSessionHeaders(apiFailure("BAD_REQUEST", "调整需要提供当前实践的行动。"), session);
   }
-  if (!store.consumePlanDraft(session.id, Date.now())) {
-    const response = apiFailure("RATE_LIMITED", "计划生成过于频繁，请稍后再试。", 429);
-    response.headers.set("Retry-After", "60");
-    return attachSessionHeaders(response, session);
-  }
-
   const requiredFormat = mode === "adjust"
     ? { action: "新的分步行动", reason: "根据本次对话调整的理由", changeLabel: "简短的调整方向" }
     : { title: "6–12 字的实践标题", goal: "一句具体目标", action: "分步行动",
@@ -154,6 +148,11 @@ ${firstAction ? "按用户最新的意图整理草案。firstAction 是刚向用
     } }),
   });
   try {
+    if (!store.consumePlanDraft(session.id, Date.now())) {
+      const response = apiFailure("RATE_LIMITED", "计划生成过于频繁，请稍后再试。", 429);
+      response.headers.set("Retry-After", "60");
+      return attachSessionHeaders(response, session);
+    }
     const structured = process.env.KANSHAN_CARD_MODEL_API_KEY?.trim() &&
       process.env.KANSHAN_CARD_MODEL_BASE_URL?.trim() && process.env.KANSHAN_CARD_MODEL_ID?.trim();
     const [schemaName, schema] = mode === "adjust" ? ["kanshan_adjust_plan", adjustSchema]

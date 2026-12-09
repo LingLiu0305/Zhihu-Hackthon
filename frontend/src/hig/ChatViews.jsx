@@ -346,8 +346,9 @@ export default function ChatView({
   const needsAutoDraft = !practiceContext && !discussExperience && autoDraftId && thread.ready && !thread.sending && !thread.pending &&
     !visibleDrafts.some(draft => draft.draftId === autoDraftId)
   const retryAutoDraft = needsAutoDraft && failedDraftIds.includes(autoDraftId) && !generatingPlan
-  const showSkillCreatePlan = !practiceContext && !discussExperience && !thread.sending && !thread.pending &&
-    ((planDecision?.kind === 'offer' && !latestDraft) || retryAutoDraft)
+  const hasAssistantReply = thread.messages.some((m) => m.role === 'assistant')
+  const showSkillCreatePlan = !practiceContext && !discussExperience && !thread.sending && !thread.pending && !latestDraft &&
+    (planDecision ? (planDecision.kind === 'offer' || retryAutoDraft) : hasAssistantReply)
   useEffect(() => {
     if (!needsAutoDraft || generatingPlan || attemptedAutoDrafts.current.has(autoDraftId)) return
     attemptedAutoDrafts.current.add(autoDraftId)
