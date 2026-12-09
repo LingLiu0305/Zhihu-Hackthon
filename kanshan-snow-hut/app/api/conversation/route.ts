@@ -4,7 +4,7 @@ import { attachSessionHeaders, getAnonymousSession } from "@/lib/anonymous-sessi
 import { apiFailure, apiSuccess, isRecord, readJson } from "@/lib/api-response";
 import { store } from "@/lib/store-instance.mjs";
 import type { ConversationTurn } from "@/lib/store.mjs";
-import { requestZhidaContent, ZhidaClientError } from "@/lib/zhida";
+import { requestZhidaContent, UpstreamRateLimitError, ZhidaClientError } from "@/lib/zhida";
 import { answerWithZhihu, practiceReplyGuidance, type AnswerStage } from "@/lib/conversation-knowledge";
 import { conversationIdPattern, maxInputLength, contextTurnLimit, conversationPrompt, suggestActions } from "@/lib/conversation";
 
@@ -82,22 +82,25 @@ async function sendMessage(request: Request, sessionId: string, onDelta?: (text:
     }
     const answerSignal = body.useZhihuKnowledge === true
       ? AbortSignal.any([signal, AbortSignal.timeout(42_000)]) : signal;
-    const [reply, suggestedActions] = await Promise.all([
-      (async () => {
-        const knowledge = body.useZhihuKnowledge === true
-          ? await answerWithZhihu(messages, answerSignal, onDelta, onStage, history.at(-1)?.assistantMessage)
-          : undefined;
-        const { answer, ...metadata } = knowledge ?? {};
-        if (answer) return { content: answer, ...metadata };
-        onStage?.("writing");
-        const prompt = knowledge
-          ? { ...conversationPrompt, content: `${conversationPrompt.content}\n${practiceReplyGuidance(knowledge.practiceDecision)}` }
-          : conversationPrompt;
-        const content = await requestZhidaContent([prompt, ...messages], { onDelta, signal: answerSignal });
-        return { content: content.trim(), ...metadata };
-      })(),
-      body.includeSuggestedActions === true ? suggestActions(messages, practice, signal) : undefined,
-    ]);
+    const knowledge = body.useZhihuKnowledge === true
+      ? await answerWithZhihu(messages, answerSignal, requestId, onDelta, onStage, history.at(-1)?.assistantMessage)
+      : undefined;
+    const { answer, ...metadata } = knowledge ?? {};
+    let reply = answer;
+    if (!reply) {
+      onStage?.("writing");
+      const prompt = knowledge
+        ? { ...conversationPrompt, content: `${conversationPrompt.content}\n${practiceReplyGuidance(knowledge.practiceDecision)}` }
+        : conversationPrompt;
+      reply = await requestZhidaContent([prompt, ...messages], {
+        onDelta, signal: answerSignal, call: { requestId, stage: "answer" },
+      });
+    }
+    // Run optional generation only after the reply succeeds so a 429 prevents another model call.
+    signal.throwIfAborted();
+    const suggestedActions = body.includeSuggestedActions === true
+      ? await suggestActions(messages, practice, signal, requestId)
+      : undefined;
     signal.throwIfAborted();
     const saved = store.appendConversationTurn({
       sessionId,
@@ -110,7 +113,8 @@ async function sendMessage(request: Request, sessionId: string, onDelta?: (text:
         assistantMessage: {
           messageId: randomUUID(),
           role: "assistant",
-          ...reply,
+          content: reply.trim(),
+          ...metadata,
           createdAt: new Date().toISOString(),
           ...(suggestedActions && { suggestedActions }),
         },
@@ -118,6 +122,9 @@ async function sendMessage(request: Request, sessionId: string, onDelta?: (text:
     });
     return turnResponse(saved, conversationId, content);
   } catch (error) {
+    if (error instanceof UpstreamRateLimitError) {
+      return apiFailure(error.code, error.message, error.status, error.retryAfterSeconds);
+    }
     if (error instanceof ZhidaClientError) return apiFailure(error.code, error.message, error.status);
     if (isRecord(error) && error.code === "CONVERSATION_CHANGED") {
       return apiFailure("CONVERSATION_CHANGED", "对话已有新的回复，请刷新对话后重试。", 409);

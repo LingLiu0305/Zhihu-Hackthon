@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import { readCompletionStream } from "./completion-stream.mjs";
 import type { KnowledgeCard, SharedGoal } from "@/lib/demo-store";
 
@@ -11,7 +12,7 @@ export type ZhidaAnalysis = {
   usedCardIds: string[];
 };
 
-export type ZhidaErrorCode = "AUTH_REQUIRED" | "RETRIEVE_FAILED" | "SERVER_ERROR";
+export type ZhidaErrorCode = "AUTH_REQUIRED" | "RETRIEVE_FAILED" | "RATE_LIMITED" | "SERVER_ERROR";
 
 export class ZhidaClientError extends Error {
   code: ZhidaErrorCode;
@@ -23,6 +24,66 @@ export class ZhidaClientError extends Error {
     this.code = code;
     this.status = status;
   }
+}
+
+export class UpstreamRateLimitError extends ZhidaClientError {
+  readonly retryAfterSeconds?: number;
+
+  constructor(retryAfterSeconds?: number) {
+    super("RATE_LIMITED", "服务请求过多（HTTP 429），请稍后重试。", 429);
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
+export type UpstreamCall = {
+  requestId?: string;
+  stage: "reference" | "search" | "grounded" | "answer" | "suggested_actions" | "zhida";
+};
+
+function diagnosticToken(value: unknown, credential: string) {
+  const token = typeof value === "number" && Number.isSafeInteger(value) ? String(value) : value;
+  return typeof token === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/.test(token) &&
+    !token.includes(credential) ? token : undefined;
+}
+
+const httpDateFormats = [
+  /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/,
+  /^[A-Z][a-z]+, \d{2}-[A-Z][a-z]{2}-\d{2} \d{2}:\d{2}:\d{2} GMT$/,
+  /^[A-Z][a-z]{2} [A-Z][a-z]{2} (?: \d|\d{2}) \d{2}:\d{2}:\d{2} \d{4}$/,
+];
+
+function retryDelay(value: string | null) {
+  if (!value) return;
+  if (/^\d{1,16}$/.test(value) && Number.isSafeInteger(Number(value))) return Number(value);
+  if (httpDateFormats.some(format => format.test(value))) {
+    const retryAt = Date.parse(value.endsWith(" GMT") ? value : value + " GMT");
+    if (Number.isFinite(retryAt)) return Math.max(0, Math.ceil((retryAt - Date.now()) / 1000));
+  }
+}
+
+export async function upstreamRateLimit(response: Response, call: UpstreamCall, credential: string) {
+  const retryAfter = response.headers.get("Retry-After");
+  const retryAfterSeconds = retryAfter?.includes(credential) ? undefined : retryDelay(retryAfter);
+
+  const payload: unknown = await response.json().catch(() => undefined);
+  const body = isRecord(payload) ? payload : {};
+  const error = isRecord(body.error) ? body.error : {};
+  const traceIds = [response.headers.get("X-Request-Id"), response.headers.get("X-Zhihu-Request-Id"),
+    response.headers.get("X-Trace-Id"), body.RequestId, body.RequestID, body.request_id, error.request_id];
+  const upstreamRequestId = traceIds.map(value => diagnosticToken(value, credential)).find(Boolean);
+  const upstreamCode = [error.code, body.Code, body.code]
+    .map(value => diagnosticToken(value, credential)).find(Boolean);
+  // Clients can send arbitrary request IDs. Hash legacy IDs that could contain user text.
+  const id = call.requestId ?? randomUUID();
+  const requestId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id) && !id.includes(credential)
+    ? id : createHash("sha256").update(id).digest("hex");
+  console.warn("upstream_rate_limited", {
+    requestId, stage: call.stage, upstreamStatus: response.status,
+    ...(upstreamCode && { upstreamCode }),
+    ...(retryAfterSeconds !== undefined && { retryAfter }),
+    ...(upstreamRequestId && { upstreamRequestId }),
+  });
+  return new UpstreamRateLimitError(retryAfterSeconds);
 }
 
 type ZhidaInput = {
@@ -39,6 +100,7 @@ export type ZhidaOptions = {
   onDelta?: (text: string) => void;
   env?: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
+  call?: UpstreamCall;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -159,6 +221,9 @@ export async function requestZhidaContent(
     );
   }
 
+  if (response.status === 429) {
+    throw await upstreamRateLimit(response, options.call ?? { stage: "zhida" }, accessSecret);
+  }
   if (response.status === 401 || response.status === 403) {
     throw new ZhidaClientError(
       "AUTH_REQUIRED",

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -29,12 +30,12 @@ test.before(async () => {
 })
 test.after(() => rmSync(temp, { recursive: true, force: true }))
 
-function request(body, { cookie, conversationId } = {}) {
+function request(body, { cookie, conversationId, accept } = {}) {
   const url = new URL('http://localhost/api/conversation')
   if (conversationId) url.searchParams.set('id', conversationId)
   return new Request(url, {
     method: body ? 'POST' : 'GET',
-    headers: { ...(cookie ? { cookie } : {}), 'Content-Type': 'application/json' },
+    headers: { ...(cookie ? { cookie } : {}), ...(accept ? { Accept: accept } : {}), 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
   })
 }
@@ -602,6 +603,102 @@ test('knowledge mode skips greetings and gives an honest plain reply when search
   assert.deepEqual(order, ['plain', 'plan', 'search', 'plain'])
   assert.equal(result.assistantMessage.knowledgeStatus, 'unavailable')
   assert.equal(result.assistantMessage.sources, undefined)
+})
+
+test('429 stops all later calls and allows an explicit idempotent retry without saving a partial turn', async t => {
+  const scenarios = [
+    { stage: 'reference', order: ['reference'], retryAfter: '60', expectedWait: 60 },
+    { stage: 'search', order: ['reference', 'search'] },
+    { stage: 'grounded', order: ['reference', 'search', 'grounded'], date: true, accept: 'text/event-stream' },
+    { stage: 'reference', order: ['reference'], structured: true },
+    { stage: 'answer', order: ['answer'], retryAfter: 'tomorrow', accept: 'application/x-ndjson' },
+    { stage: 'suggested_actions', order: ['answer', 'suggested_actions'], retryAfter: '0', expectedWait: 0 },
+  ]
+  for (const scenario of scenarios) {
+    await t.test(JSON.stringify(scenario), async t => {
+      t.mock.property(process, 'env', { ...process.env,
+        KANSHAN_CARD_MODEL_API_KEY: scenario.structured ? 'structured-test' : '',
+        KANSHAN_CARD_MODEL_BASE_URL: 'https://model.example/v1',
+        KANSHAN_CARD_MODEL_ID: 'structured',
+      })
+      const cookie = await sessionCookie()
+      const requestId = randomUUID()
+      const content = '这是仅用于验证脱敏的用户正文'
+      const order = []
+      const warn = t.mock.method(console, 'warn', () => {})
+      const retryDate = new Date(Date.now() + 180_000).toUTCString()
+      let rateLimited = true
+      t.mock.method(globalThis, 'fetch', async (url, options) => {
+        const search = new URL(url).pathname.includes('zhihu_search')
+        const prompt = search ? '' : JSON.parse(options.body).messages[0].content
+        const stage = search ? 'search' : prompt.includes('独立判断知乎检索') ? 'reference'
+          : prompt.includes('优先使用真正相关') ? 'grounded'
+          : prompt.includes('识别当前一轮') ? 'suggested_actions' : 'answer'
+        order.push(stage)
+        if (rateLimited && stage === scenario.stage) {
+          const retryAfter = scenario.date ? retryDate : scenario.retryAfter
+          return Response.json({ error: { code: 'rate_limit_exceeded', message: content }, accessSecret: 'test-secret' }, {
+            status: 429,
+            headers: {
+              'X-Request-Id': 'upstream-test-123',
+              'Set-Cookie': 'secret-cookie=1',
+              ...(retryAfter && { 'Retry-After': retryAfter }),
+            },
+          })
+        }
+        if (stage === 'reference') return modelReply('{"query":"求职 投递"}')
+        if (stage === 'search') return Response.json({ Code: 0, Data: { Items: [
+          { Title: '求职做法', Url: 'https://www.zhihu.com/question/12/answer/34', ContentText: '记录目标岗位和反馈。' },
+        ] } })
+        if (stage === 'grounded') return modelReply('{"citations":[{"number":1,"quote":"记录目标岗位"}],"answer":"可以先记录目标岗位。"}')
+        if (stage === 'suggested_actions') return modelReply('{"actions":[]}')
+        return modelReply('可以先记录目标岗位。')
+      })
+      const input = { requestId, content, useZhihuKnowledge: scenario.order.includes('reference'), includeSuggestedActions: true }
+      const response = await handlers.POST(request(input, { cookie, accept: scenario.accept }))
+      let envelope
+      if (scenario.accept) {
+        assert.equal(response.status, 200)
+        const body = await response.text()
+        const final = JSON.parse(body.trim().split('\n').at(-1).replace(/^data: /, ''))
+        assert.equal(final.type, scenario.accept === 'text/event-stream' ? 'error' : 'final')
+        assert.equal(final.status, 429)
+        envelope = final.envelope
+      } else {
+        assert.equal(response.status, 429)
+        assert.equal(response.headers.get('Retry-After'), scenario.expectedWait === undefined ? null : String(scenario.expectedWait))
+        envelope = await response.json()
+      }
+      assert.deepEqual(order, scenario.order)
+      assert.equal(envelope.ok, false)
+      assert.equal(envelope.data, null)
+      assert.equal(envelope.error.code, 'RATE_LIMITED')
+      if (scenario.date) {
+        assert.ok(envelope.error.retryAfterSeconds >= 178 && envelope.error.retryAfterSeconds <= 180)
+      } else {
+        assert.equal(envelope.error.retryAfterSeconds, scenario.expectedWait)
+      }
+      assert.equal(warn.mock.callCount(), 1)
+      const [, log] = warn.mock.calls[0].arguments
+      assert.deepEqual(log, {
+        requestId, stage: scenario.stage, upstreamStatus: 429,
+        upstreamCode: 'rate_limit_exceeded', upstreamRequestId: 'upstream-test-123',
+        ...(scenario.date ? { retryAfter: retryDate } : scenario.expectedWait !== undefined ? { retryAfter: scenario.retryAfter } : {}),
+      })
+      assert.doesNotMatch(JSON.stringify(envelope), /upstream-test|test-secret|secret-cookie|仅用于验证/)
+      const store = createStore(dbPath)
+      try {
+        assert.equal(store.getConversationTurn(cookie.split('=')[1], requestId), null)
+      } finally {
+        store.close()
+      }
+      rateLimited = false
+      const turn = await data(await handlers.POST(request(input, { cookie })))
+      const calls = order.length
+      assert.deepEqual(await data(await handlers.POST(request(input, { cookie }))), turn)
+      assert.equal(order.length, calls)
+    })
+  }
 })
 
 test('grounded replies emit verified prose before the final save', async t => {
