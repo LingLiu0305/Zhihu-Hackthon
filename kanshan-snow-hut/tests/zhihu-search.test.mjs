@@ -1,21 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { createRequire } from 'node:module'
 import test from 'node:test'
-import ts from 'typescript'
-
-const tempDir = mkdtempSync(join(tmpdir(), 'kanshan-search-test-'))
-const source = readFileSync(new URL('../lib/zhihu-search.ts', import.meta.url), 'utf8')
-const compiled = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-})
-const compiledPath = join(tempDir, 'zhihu-search.cjs')
-writeFileSync(compiledPath, compiled.outputText)
-const { searchZhihuCandidates } = createRequire(import.meta.url)(compiledPath)
-
-test.after(() => rmSync(tempDir, { recursive: true, force: true }))
+import { searchZhihuCandidates } from '../lib/zhihu-search.ts'
 
 test('returns at most five unique Zhihu candidates with round-local IDs and original URLs', async () => {
   let requestUrl

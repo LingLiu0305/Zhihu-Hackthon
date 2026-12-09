@@ -1,5 +1,5 @@
 import { readCompletionStream } from "./completion-stream.mjs";
-import type { ZhidaMessage } from "@/lib/zhida";
+import { upstreamRateLimit, type UpstreamCall, type ZhidaMessage } from "./zhida.ts";
 
 const REQUEST_TIMEOUT_MS = 25_000;
 const CARD_SCHEMA = {
@@ -45,6 +45,7 @@ export type CardModelOptions = {
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
   onPartialJson?: (json: string) => void;
+  call?: UpstreamCall;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -145,6 +146,9 @@ export async function requestStructuredModelJson(
     );
   }
 
+  if (response.status === 429 && options.call) {
+    throw await upstreamRateLimit(response, options.call, apiKey);
+  }
   if (response.status === 401 || response.status === 403) {
     throw new CardModelError("AUTH_REQUIRED", "知识卡模型 API Key 无效或无权访问当前模型。", 401);
   }

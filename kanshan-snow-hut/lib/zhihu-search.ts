@@ -1,4 +1,5 @@
 import type { KnowledgeCard, SharedGoal } from "@/lib/demo-store";
+import { upstreamRateLimit, type UpstreamCall } from "./zhida.ts";
 
 const SEARCH_ENDPOINT =
   "https://developer.zhihu.com/api/v1/content/zhihu_search";
@@ -67,7 +68,7 @@ function mapItem(item: ZhihuItem): Omit<ZhihuSearchCandidate, "sourceId"> | null
 
 export async function searchZhihuCandidates(
   goal: SharedGoal,
-  options: { env?: NodeJS.ProcessEnv; fetchImpl?: typeof fetch; signal?: AbortSignal } = {},
+  options: { env?: NodeJS.ProcessEnv; fetchImpl?: typeof fetch; signal?: AbortSignal; call?: UpstreamCall } = {},
 ): Promise<ZhihuSearchCandidate[]> {
   const accessSecret = (options.env ?? process.env).ZHIHU_ACCESS_SECRET?.trim();
   if (!accessSecret) {
@@ -94,6 +95,10 @@ export async function searchZhihuCandidates(
     });
   } catch {
     throw new Error("暂时无法连接知乎搜索服务，请稍后重试。");
+  }
+
+  if (response.status === 429 && options.call) {
+    throw await upstreamRateLimit(response, options.call, accessSecret);
   }
 
   let payload: unknown;
