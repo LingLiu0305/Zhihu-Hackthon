@@ -30,10 +30,11 @@ export function apiFailure(
   code: ApiErrorCode,
   message: string,
   status = 400,
+  retryAfterSeconds?: number,
 ) {
   return Response.json(
-    { ok: false, data: null, error: { code, message } },
-    { status },
+    { ok: false, data: null, error: { code, message, ...(retryAfterSeconds !== undefined && { retryAfterSeconds }) } },
+    { status, headers: retryAfterSeconds === undefined ? undefined : { "Retry-After": String(retryAfterSeconds) } },
   );
 }
 

@@ -1,6 +1,6 @@
 import { isRecord } from "@/lib/api-response";
 import { requestStructuredModelJson } from "@/lib/card-model";
-import { requestZhidaJson, ZhidaClientError, type ZhidaMessage } from "@/lib/zhida";
+import { requestZhidaJson, UpstreamRateLimitError, ZhidaClientError, type UpstreamCall, type ZhidaMessage } from "@/lib/zhida";
 import { searchZhihuCandidates, type ZhihuSearchCandidate } from "@/lib/zhihu-search";
 import type { ConversationKnowledge } from "@/lib/store.mjs";
 
@@ -37,15 +37,16 @@ const answerSchema = {
   },
 };
 
-function contextualJson(name: string, schema: object, prompt: string, input: object, signal: AbortSignal, onPartialJson?: (json: string) => void) {
+function contextualJson(name: string, schema: object, prompt: string, input: object, signal: AbortSignal,
+  call: UpstreamCall, onPartialJson?: (json: string) => void) {
   const messages: ZhidaMessage[] = [{ role: "system", content: prompt },
     { role: "user", content: JSON.stringify(input) }];
   const { KANSHAN_CARD_MODEL_API_KEY, KANSHAN_CARD_MODEL_ID, KANSHAN_CARD_MODEL_BASE_URL } = process.env;
   return KANSHAN_CARD_MODEL_API_KEY?.trim() && KANSHAN_CARD_MODEL_ID?.trim() && KANSHAN_CARD_MODEL_BASE_URL?.trim()
-    ? requestStructuredModelJson(messages, name, schema, { signal, onPartialJson })
+    ? requestStructuredModelJson(messages, name, schema, { signal, onPartialJson, call })
     : (() => {
       let partial = "";
-      return requestZhidaJson(messages, { signal,
+      return requestZhidaJson(messages, { signal, call,
         onDelta: onPartialJson ? delta => { partial += delta; onPartialJson(partial); } : undefined });
     })();
 }
@@ -141,7 +142,7 @@ function readAnswerPrefix(json: string) {
 
 const cleanAnswer = (text: string) => text.replace(/https?:\/\/[^\s，。！？]+/gu, "");
 
-export async function answerWithZhihu(messages: ZhidaMessage[], signal: AbortSignal,
+export async function answerWithZhihu(messages: ZhidaMessage[], signal: AbortSignal, requestId: string,
   onDelta?: (text: string) => void, onStage?: (stage: AnswerStage) => void,
   previous?: ConversationKnowledge): Promise<ConversationKnowledge & { answer?: string }> {
   let preview = "";
@@ -165,7 +166,7 @@ practice.kind 只能为 chat、clarify、offer 或 draft。实践由用户确认
 - draft：达到 offer 的信息条件，且用户明确表达现在想制定、整理或写出计划。比如“你能帮我给今天聊的内容做一份计划吗”“按刚才说的做个行动安排”“我想做一份求职计划”“我们做个计划吧”。将这一意图从最新用户消息逐字截取到 requestEvidence。如果上一轮是 clarify，用户这一轮补齐了关键细节，可以引用上一条用户消息中的明确请求。只有“可以的”、提到已有计划、或说想试试而没有明确提出要计划，不能用 draft。只想把前文整理成计划时，通常不需要重新检索，query 返回 null。
 例如，“我想早点睡，能帮我吗”可以问通常是什么拖晚睡觉。“我想早点睡，通常刷视频到两点，一到点又舍不得关”可以提议先设置一次自动停播。“今天好累，我只想聊聊”继续聊。具体但高风险或不适合自行尝试的问题继续提供适当帮助，别整理成实践。只输出 JSON，无关字段填空字符串。`,
     { context, latestUserMessage: latest, previousDecision, previousTopic: conversationTopic },
-    AbortSignal.any([signal, AbortSignal.timeout(6500)]));
+    AbortSignal.any([signal, AbortSignal.timeout(6500)]), { requestId, stage: "reference" });
     if (!isRecord(search)) return { knowledgeStatus: "unavailable", ...metadata() };
     conversationTopic = readTopic(search.topic) ?? conversationTopic;
     decision = practiceDecision(search.practice, context, previousDecision);
@@ -180,7 +181,7 @@ practice.kind 只能为 chat、clarify、offer 或 draft。实践由用户确认
     if (!query || query.length > 100 || privatePattern.test(query)) return { knowledgeStatus: "skipped", ...metadata() };
     onStage?.("searching");
     const candidates = (await searchZhihuCandidates({ question: query, intent: "" },
-      { signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]) }))
+      { signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]), call: { requestId, stage: "search" } }))
       .flatMap(candidate => {
         const url = sourceUrl(candidate.url);
         return url && candidate.excerpt ? [{ ...candidate, url }] : [];
@@ -204,7 +205,7 @@ practice.kind 只能为 chat、clarify、offer 或 draft。实践由用户确认
 优先使用真正相关的来源，写清从答主经验得到了什么具体做法、适用条件或区别。把社区经验当参考，避免把个体经历写成普遍结论。没有可用来源时自然回答，citations 为空。最多三段，避免一长串泛泛建议。正文不要写 URL 或编造来源。仅返回 JSON，必须先写 citations 字段，再写 answer 字段；每条实际采用的引用填来源 number 和从对应 excerpt 原样摘出的 quote。不引用无关结果。
 ${practiceReplyGuidance(decision)}`,
     { context: messages, sources: candidates.map(({ title, excerpt }, index) => ({ number: index + 1, title, excerpt })) },
-    AbortSignal.any([signal, AbortSignal.timeout(20_000)]), onPartialJson);
+    AbortSignal.any([signal, AbortSignal.timeout(20_000)]), { requestId, stage: "grounded" }, onPartialJson);
     if (!isRecord(result) || typeof result.answer !== "string" || !Array.isArray(result.citations)) throw new Error("invalid reply");
     const answer = cleanAnswer(result.answer).trim();
     const sources = verifiedSources(result.citations, candidates);
@@ -214,7 +215,8 @@ ${practiceReplyGuidance(decision)}`,
     }
     if (!preview) onDelta?.(answer);
     return { answer, knowledgeStatus: "used", sources, ...metadata() };
-  } catch {
+  } catch (error) {
+    if (error instanceof UpstreamRateLimitError) throw error;
     if (preview) throw new ZhidaClientError("RETRIEVE_FAILED", "回复中断，请用原文重试。", 502);
     return { knowledgeStatus: "unavailable", ...metadata() };
   }
