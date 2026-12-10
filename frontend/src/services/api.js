@@ -61,11 +61,10 @@ export async function postExplore({ goal, requestId }) {
 export async function pollStatus({ exploreId, onStep, signal }) {
   if (USE_MOCK) {
     const stages = [
-      { delay: 0, note: { status: 'exploring', location: '雪屋·出发', currentTask: '背上小背包，准备去知乎采风…', cardsFound: 0 } },
-      { delay: 6000, note: { status: 'exploring', location: '雪松林·遇见同路人', currentTask: '穿过雪松林，寻找相似经历的同路人…', cardsFound: 0 } },
-      { delay: 9000, note: { status: 'exploring', location: '问答树屋·听不同看法', currentTask: '到达问答树屋，正在翻阅大家的真实回答…', cardsFound: 1 } },
-      { delay: 9000, note: { status: 'exploring', location: '雪屋·归途中', currentTask: '挑好了有用的经验，正在往雪屋赶回来…', cardsFound: 2 } },
-      { delay: 6000, note: { status: 'returned', location: '雪屋', currentTask: '带回了新的经验，快去背包看看吧～', cardsFound: mockCards.fox?.length || 2 } },
+      { delay: 0, note: { status: 'exploring', location: '雪屋·出发', currentTask: '背上小背包，从雪屋出发去知乎采风…', cardsFound: 0 } },
+      { delay: 16600, note: { status: 'exploring', location: '雪松林·遇见同路人', currentTask: '穿过雪松林，寻找相似经历的同路人…', cardsFound: 0 } },
+      { delay: 16700, note: { status: 'exploring', location: '问答树屋·听不同看法', currentTask: '到达问答树屋，正在翻阅大家的真实回答…', cardsFound: 1 } },
+      { delay: 16700, note: { status: 'returned', location: '雪屋·带回经验', currentTask: '带回了新的经验，快去背包看看吧～', cardsFound: mockCards.fox?.length || 2 } },
     ]
     for (const stage of stages) {
       if (stage.delay > 0) await wait(stage.delay, signal)

@@ -35,25 +35,38 @@ const KANSHAN_POST_REPLY_GIFS = [
 ]
 
 function KanshanReplyAvatar({ animate = false }) {
-  const [picked] = useState(() => {
+  const [picked, setPicked] = useState(() => {
     if (!animate) return null
     return KANSHAN_POST_REPLY_GIFS[Math.floor(Math.random() * KANSHAN_POST_REPLY_GIFS.length)]
   })
   const [phase, setPhase] = useState(() => (animate ? 'wait' : 'static'))
-  const [playNonce] = useState(() => Date.now())
+  const [playNonce, setPlayNonce] = useState(() => Date.now())
+  const timerRef = useRef({ start: null, end: null })
 
   useEffect(() => {
     if (!picked) return undefined
-    let endTimer
-    const startTimer = setTimeout(() => {
-      setPhase('playing')
-      endTimer = setTimeout(() => setPhase('ended'), GREET_GIF_DURATION_MS)
-    }, KANSHAN_REPLY_DELAY_MS)
-    return () => {
-      clearTimeout(startTimer)
-      clearTimeout(endTimer)
+    clearTimeout(timerRef.current.start)
+    clearTimeout(timerRef.current.end)
+    if (phase === 'wait') {
+      timerRef.current.start = setTimeout(() => {
+        setPhase('playing')
+        timerRef.current.end = setTimeout(() => setPhase('ended'), GREET_GIF_DURATION_MS)
+      }, KANSHAN_REPLY_DELAY_MS)
+    } else if (phase === 'playing') {
+      timerRef.current.end = setTimeout(() => setPhase('ended'), GREET_GIF_DURATION_MS)
     }
-  }, [picked])
+    return () => {
+      clearTimeout(timerRef.current.start)
+      clearTimeout(timerRef.current.end)
+    }
+  }, [picked, phase, playNonce])
+
+  function handleReplay() {
+    const next = KANSHAN_POST_REPLY_GIFS[Math.floor(Math.random() * KANSHAN_POST_REPLY_GIFS.length)]
+    setPicked(next)
+    setPlayNonce(Date.now())
+    setPhase('playing')
+  }
 
   const src =
     !picked || phase === 'wait'
@@ -65,32 +78,47 @@ function KanshanReplyAvatar({ animate = false }) {
   return (
     <img
       className="hig-comp-avatar"
+      style={{ pointerEvents: 'auto', cursor: 'pointer' }}
       src={src}
       alt="看山"
       draggable="false"
+      onClick={handleReplay}
     />
   )
 }
 
 function GreetingStageFigure() {
   const [playing, setPlaying] = useState(true)
-  const [nonce] = useState(() => Date.now())
+  const [nonce, setNonce] = useState(() => Date.now())
 
   useEffect(() => {
+    if (!playing) return undefined
     const timer = setTimeout(() => setPlaying(false), GREET_GIF_DURATION_MS)
     return () => clearTimeout(timer)
-  }, [])
+  }, [playing, nonce])
+
+  function handleReplay() {
+    setNonce(Date.now())
+    setPlaying(true)
+  }
 
   return (
-    <div className="hig-comp-stage-figure">
+    <button
+      type="button"
+      className="hig-comp-stage-figure"
+      style={{ border: 'none', background: 'transparent', padding: 0, cursor: 'pointer' }}
+      aria-label="点击看山重新打招呼"
+      onClick={handleReplay}
+    >
       <div className="hig-comp-stage-shadow" aria-hidden="true" />
       <img
+        key={playing ? `greet-${nonce}` : 'idle'}
         className="hig-comp-stage-img"
         src={playing ? `${GREET_GIF_SRC}?t=${nonce}` : GREET_IDLE_SRC}
         alt="看山打招呼"
         draggable="false"
       />
-    </div>
+    </button>
   )
 }
 
@@ -131,6 +159,7 @@ function ReplySources({ message, targetId }) {
 
 export default function ChatView({
   fromHome,
+  away = false,
   practiceContext,
   practiceHeader,
   sourceContext,
@@ -469,8 +498,8 @@ export default function ChatView({
       <div key={msg.messageId} className={`hig-msg-group hig-msg-group--${isUser ? 'user' : 'assistant'}`}>
         {!isUser ? (
           <div className="hig-comp-row">
-            <KanshanReplyAvatar animate={isLastAssistant} />
-            <p className="hig-comp-status-text">看山</p>
+            {!away ? <KanshanReplyAvatar animate={isLastAssistant} /> : null}
+            <p className="hig-comp-status-text">{away ? '看山（外出采风中）' : '看山'}</p>
           </div>
         ) : null}
         <div className={`hig-msg-row hig-msg-row--${isUser ? 'user' : 'assistant'}`}>
@@ -573,16 +602,28 @@ export default function ChatView({
 
         {!discussExperience && !thread.messages.length && !thread.pending && !thread.sending && !latestDraft ? (
           !practiceContext && !sourceContext ? (
-            <section className="hig-comp-stage" aria-label="看山开场陪伴">
-              <GreetingStageFigure />
-              <div className="hig-comp-stage-copy">
-                <p className="hig-comp-kicker">看山在这儿，慢慢聊</p>
-                <h2 className="hig-comp-title">嗨，今天想聊些什么？</h2>
-                <p className="hig-comp-desc">
-                  有烦心事，或者只是想找人说说话，都可以。想到哪儿，就说到哪儿。
-                </p>
-              </div>
-            </section>
+            away ? (
+              <section className="hig-comp-stage" aria-label="看山外出采风中">
+                <div className="hig-comp-stage-copy">
+                  <p className="hig-comp-kicker">看山外出采风中</p>
+                  <h2 className="hig-comp-title">看山不在雪屋里呢</h2>
+                  <p className="hig-comp-desc">
+                    等看山从知乎采风回来再一起看吧～你也可以先在这里记下想聊的话。
+                  </p>
+                </div>
+              </section>
+            ) : (
+              <section className="hig-comp-stage" aria-label="看山开场陪伴">
+                <GreetingStageFigure />
+                <div className="hig-comp-stage-copy">
+                  <p className="hig-comp-kicker">看山在这儿，慢慢聊</p>
+                  <h2 className="hig-comp-title">嗨，今天想聊些什么？</h2>
+                  <p className="hig-comp-desc">
+                    有烦心事，或者只是想找人说说话，都可以。想到哪儿，就说到哪儿。
+                  </p>
+                </div>
+              </section>
+            )
           ) : (
             <div className="hig-msg-row hig-msg-row--assistant">
               <div className="hig-bubble hig-bubble--assistant">

@@ -867,6 +867,26 @@
   user-select: none;
 }
 
+.hig-scene-memo-note-wrap {
+  z-index: 4;
+}
+
+.hig-scene-memo-note-wrap.hig-layout-item {
+  z-index: 25;
+}
+
+.hig-scene-hotspot img.hig-scene-memo-note {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  animation: higMemoNoteHomePop 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes higMemoNoteHomePop {
+  from { opacity: 0; transform: translateY(-6px) scale(0.92); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
 .hig-scene-pill {
   position: absolute;
   display: inline-flex;
@@ -1346,13 +1366,114 @@
 }
 
 .hig-scene-fox--departing {
-  animation: higFoxDepart 3.4s ease-in-out forwards;
+  animation: higFoxDepart 5s ease-in-out forwards;
+}
+
+.hig-scene-fox--unpack-in {
+  animation: higFoxUnpackIn 0.45s ease-out forwards;
+}
+
+.hig-scene-fox--top {
+  z-index: 9;
+}
+
+.hig-scene-fox--fade-out {
+  animation: higFoxFadeOut 0.8s ease-out forwards;
+  pointer-events: none;
+}
+
+@keyframes higFoxUnpackIn {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+@keyframes higFoxFadeOut {
+  0% { opacity: 1; }
+  100% { opacity: 0; }
 }
 
 @keyframes higFoxDepart {
   0% { opacity: 1; transform: translateX(0) scale(1); }
   45% { opacity: 1; transform: translateX(14px) scale(0.99); }
   100% { opacity: 0; transform: translateX(34px) scale(0.94); }
+}
+
+/* ---- In-page Scene Drag & Resize Layout Editor (?layout=1) ---- */
+.hig-scene-room--editing {
+  touch-action: none;
+}
+
+.hig-layout-item {
+  outline: 1.5px dashed rgba(255, 255, 255, 0.75);
+  cursor: move !important;
+  touch-action: none;
+}
+
+.hig-layout-item--active {
+  outline: 2px solid #1768df;
+  background: rgba(23, 104, 223, 0.08);
+  z-index: 15 !important;
+}
+
+.hig-layout-handle {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: #1768df;
+  border: 2px solid #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+  cursor: nwse-resize;
+  z-index: 16;
+}
+
+.hig-layout-bar {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 86px;
+  z-index: 40;
+  background: rgba(20, 34, 64, 0.92);
+  backdrop-filter: blur(8px);
+  color: #ffffff;
+  border-radius: 14px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28);
+  font-size: 11px;
+}
+
+.hig-layout-bar-info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hig-layout-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hig-layout-bar-actions button {
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.hig-layout-bar-actions button.hig-layout-bar-done {
+  background: #1768df;
+  border-color: #1768df;
+  margin-left: auto;
 }
 
 .hig-care-bubble {
@@ -2211,22 +2332,151 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
+  opacity: 0.78;
   pointer-events: none;
 }
 
 .hig-memo-map-pin {
   position: absolute;
-  width: 12.9%;
+  width: 20%;
   aspect-ratio: 1 / 1;
+  transform: translate(-50%, -50%);
+  z-index: 6;
   transition: left 0.6s cubic-bezier(0.22, 1, 0.36, 1), top 0.6s cubic-bezier(0.22, 1, 0.36, 1);
   pointer-events: none;
-  filter: drop-shadow(0 3px 6px rgba(45, 32, 18, 0.22));
+  filter: grayscale(0.32) drop-shadow(0 3px 6px rgba(45, 32, 18, 0.24));
 }
 
 .hig-memo-map-pin img {
   width: 100%;
   height: 100%;
   object-fit: contain;
+  animation: higMemoPinWobble 2.2s ease-in-out infinite;
+}
+
+@keyframes higMemoPinWobble {
+  0%, 100% { transform: scale(1) rotate(-5deg); }
+  25% { transform: scale(1.09) rotate(4deg); }
+  50% { transform: scale(0.96) rotate(-4deg); }
+  75% { transform: scale(1.08) rotate(5deg); }
+}
+
+.hig-memo-map-note-wrap {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  z-index: 5;
+  pointer-events: auto;
+  cursor: pointer;
+  animation: higMemoNotePop 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hig-memo-map-note-wrap.hig-layout-item {
+  pointer-events: auto;
+  z-index: 25;
+}
+
+.hig-memo-map-note {
+  display: block;
+  width: 100%;
+  height: auto;
+  pointer-events: none;
+  filter: drop-shadow(0 4px 10px rgba(45, 32, 18, 0.22));
+}
+
+.hig-note-lightbox {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(17, 24, 39, 0.42);
+  backdrop-filter: blur(4px);
+  animation: higNoteLightboxFade 0.2s ease-out;
+}
+
+.hig-note-lightbox-card {
+  position: relative;
+  width: min(320px, 86%);
+  max-height: 76%;
+  padding: 18px 16px 14px;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 18px 40px rgba(17, 24, 39, 0.24);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  animation: higNoteLightboxCardPop 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hig-note-lightbox-card img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 58vh;
+  object-fit: contain;
+  filter: drop-shadow(0 6px 14px rgba(45, 32, 18, 0.16));
+}
+
+.hig-note-lightbox-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.08);
+  color: #334155;
+  font-size: 14px;
+  font-weight: 600;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+@keyframes higNoteLightboxCardPop {
+  from { opacity: 0; transform: scale(0.92); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes higNoteLightboxFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.hig-memo-map-pill {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 14px;
+  background: var(--sh-pill-bg);
+  border: 1px solid var(--sh-pill-border);
+  box-shadow: var(--sh-pill-shadow);
+  color: var(--sh-pill-ink);
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.hig-memo-map-pill--editable {
+  pointer-events: auto;
+  cursor: move;
+  touch-action: none;
+  outline: 1.5px dashed rgba(23, 104, 223, 0.7);
+}
+
+@keyframes higMemoNotePop {
+  from { opacity: 0; transform: translate(-50%, -58%) scale(0.86); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 }
 
 /* ---- Kanshan Backpack Search & Category Chips (02) ---- */
