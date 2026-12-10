@@ -81,6 +81,7 @@ export default function SnowhouseApp({
   const [toast, setToast] = useState('')
   const [submittingReview, setSubmittingReview] = useState(false)
   const [returning, setReturning] = useState(false)
+  const [departing, setDeparting] = useState(false)
   const [demoCareForced, setDemoCareForced] = useState(false)
   const [planeState, setPlaneState] = useState(null) // null | 'launch' | 'echo'
   const [echoPracticeId, setEchoPracticeId] = useState(null)
@@ -91,6 +92,7 @@ export default function SnowhouseApp({
 
   const toastTimer = useRef(null)
   const returnTimer = useRef(null)
+  const departTimer = useRef(null)
   const planeTimer = useRef(null)
   const sendFromHome = useRef(false)
   const sentCareFollowUps = useRef(new WeakSet())
@@ -332,6 +334,9 @@ export default function SnowhouseApp({
       returnedAt: notebook.lastExploreMeta?.returnedAt || null,
     })
     if (navigateHome) {
+      setDeparting(true)
+      clearTimeout(departTimer.current)
+      departTimer.current = setTimeout(() => setDeparting(false), 3400)
       goHome()
       showToast('看山出发去知乎采风了，期间仍可随时聊天。')
     }
@@ -435,6 +440,7 @@ export default function SnowhouseApp({
           onInputChange={thread.write}
           unreadCount={unreadExperiences.length}
           away={away}
+          departing={departing}
           returning={returning}
           carePractice={overdueCarePractice}
           activePractice={activePractices[0] || null}
@@ -1022,8 +1028,13 @@ export default function SnowhouseApp({
             copiedPost: `${title}\n\n${body}`,
             sharing: 'published',
           })
-          back()
-          showToast('已标记「已公开 · 未核验（演示）」，点击「查看知乎原帖」可体验雪窗回流。')
+          setPlaneState('publish-fly')
+          goHome()
+          clearTimeout(planeTimer.current)
+          planeTimer.current = setTimeout(() => {
+            setPlaneState(null)
+          }, 2700)
+          showToast('已投递到雪窗，纸飞机正飞往知乎社区～')
         }}
         onShowToast={showToast}
       />

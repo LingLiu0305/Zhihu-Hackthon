@@ -89,8 +89,17 @@ export function MemoView({
     ? exploreError || '刚才外出检索没有成功，可以稍后重试。'
     : '我在家呢。上次带回的经验还在看山的背包里。'
 
+  const awayPinPos =
+    exploreNote?.location === '雪屋·出发'
+      ? { left: '18.1%', top: '18.5%' }
+      : exploreNote?.location === '问答树屋·听不同看法'
+      ? { left: '22.5%', top: '64.5%' }
+      : exploreNote?.location === '雪屋·归途中'
+      ? { left: '54%', top: '76%' }
+      : { left: '66.7%', top: '46.4%' }
+
   const pinPos = isAway
-    ? { left: '66.7%', top: '46.4%' }
+    ? awayPinPos
     : isNew
     ? { left: '71.3%', top: '83.1%' }
     : { left: '18.1%', top: '18.5%' }
@@ -124,7 +133,7 @@ export function MemoView({
             <div className="hig-kv-block">
               <p className="hig-kv-label">预计外出时长</p>
               <p className="hig-kv-value" style={{ fontSize: 14, fontWeight: 500 }}>
-                约 1–4 小时
+                约 30 秒{exploreNote?.location ? ` · 当前在「${exploreNote.location}」` : ''}
               </p>
             </div>
           </div>
@@ -262,7 +271,7 @@ export function DualBackpackView({
           ) : null}
           <img
             className="hig-bag-card-art"
-            src="/assets/main-menu-v1/01_functions/backpack.png"
+            src="/assets/main-menu-v1/01_functions/kanshan-backpack.png"
             alt=""
             draggable="false"
           />

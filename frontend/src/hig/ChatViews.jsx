@@ -17,6 +17,83 @@ import { buildDraftFromMessage, formatShortDate, MULTI_STAGE_TEMPLATE } from './
 import { discussExperience as requestExperienceDiscussion, postPlanDraft } from '../services/api.js'
 import { newId } from '../wireframe/id.js'
 
+const GREET_GIF_SRC = '/assets/main-menu-v1/03_character/kanshan-greet.gif'
+const GREET_IDLE_SRC = '/assets/main-menu-v1/03_character/kanshan-idle.png'
+const GREET_GIF_DURATION_MS = 4020
+const KANSHAN_HAPPY_SRC = '/assets/iteration/kanshan-happy.png'
+const KANSHAN_THINKING_GIF = '/assets/main-menu-v1/03_character/kanshan-bounce.gif'
+const KANSHAN_REPLY_DELAY_MS = 1000
+const KANSHAN_POST_REPLY_GIFS = [
+  {
+    gif: '/assets/main-menu-v1/03_character/kanshan-bounce.gif',
+    end: '/assets/main-menu-v1/03_character/kanshan-bounce-end.png',
+  },
+  {
+    gif: '/assets/main-menu-v1/03_character/kanshan-tired.gif',
+    end: '/assets/main-menu-v1/03_character/kanshan-tired-end.png',
+  },
+]
+
+function KanshanReplyAvatar({ animate = false }) {
+  const [picked] = useState(() => {
+    if (!animate) return null
+    return KANSHAN_POST_REPLY_GIFS[Math.floor(Math.random() * KANSHAN_POST_REPLY_GIFS.length)]
+  })
+  const [phase, setPhase] = useState(() => (animate ? 'wait' : 'static'))
+  const [playNonce] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (!picked) return undefined
+    let endTimer
+    const startTimer = setTimeout(() => {
+      setPhase('playing')
+      endTimer = setTimeout(() => setPhase('ended'), GREET_GIF_DURATION_MS)
+    }, KANSHAN_REPLY_DELAY_MS)
+    return () => {
+      clearTimeout(startTimer)
+      clearTimeout(endTimer)
+    }
+  }, [picked])
+
+  const src =
+    !picked || phase === 'wait'
+      ? KANSHAN_HAPPY_SRC
+      : phase === 'playing'
+      ? `${picked.gif}?t=${playNonce}`
+      : picked.end
+
+  return (
+    <img
+      className="hig-comp-avatar"
+      src={src}
+      alt="看山"
+      draggable="false"
+    />
+  )
+}
+
+function GreetingStageFigure() {
+  const [playing, setPlaying] = useState(true)
+  const [nonce] = useState(() => Date.now())
+
+  useEffect(() => {
+    const timer = setTimeout(() => setPlaying(false), GREET_GIF_DURATION_MS)
+    return () => clearTimeout(timer)
+  }, [])
+
+  return (
+    <div className="hig-comp-stage-figure">
+      <div className="hig-comp-stage-shadow" aria-hidden="true" />
+      <img
+        className="hig-comp-stage-img"
+        src={playing ? `${GREET_GIF_SRC}?t=${nonce}` : GREET_IDLE_SRC}
+        alt="看山打招呼"
+        draggable="false"
+      />
+    </div>
+  )
+}
+
 function cleanMessageText(message) {
   if (message.role !== 'user') return message.content
   const parts = String(message.content || '').split('\n\n')
@@ -352,7 +429,7 @@ export default function ChatView({
   useEffect(() => {
     if (!needsAutoDraft || generatingPlan || attemptedAutoDrafts.current.has(autoDraftId)) return
     attemptedAutoDrafts.current.add(autoDraftId)
-    void handleGenerateDraftFromChat(false, planDecision.firstAction, autoDraftId)
+    void handleGenerateDraftFromChat(false, planDecision?.firstAction, autoDraftId)
   }, [needsAutoDraft, generatingPlan, autoDraftId, planDecision, handleGenerateDraftFromChat])
   const showSkillSaveQuestion = showQuestionCard && !thread.sending && !thread.pending
   const showSkillAdjustPlan = Boolean(practiceContext && !discussExperience && !thread.sending && !thread.pending)
@@ -392,12 +469,7 @@ export default function ChatView({
       <div key={msg.messageId} className={`hig-msg-group hig-msg-group--${isUser ? 'user' : 'assistant'}`}>
         {!isUser ? (
           <div className="hig-comp-row">
-            <img
-              className="hig-comp-avatar"
-              src="/assets/iteration/kanshan-happy.png"
-              alt="看山"
-              draggable="false"
-            />
+            <KanshanReplyAvatar animate={isLastAssistant} />
             <p className="hig-comp-status-text">看山</p>
           </div>
         ) : null}
@@ -502,15 +574,7 @@ export default function ChatView({
         {!discussExperience && !thread.messages.length && !thread.pending && !thread.sending && !latestDraft ? (
           !practiceContext && !sourceContext ? (
             <section className="hig-comp-stage" aria-label="看山开场陪伴">
-              <div className="hig-comp-stage-figure">
-                <div className="hig-comp-stage-shadow" aria-hidden="true" />
-                <img
-                  className="hig-comp-stage-img"
-                  src="/assets/iteration/kanshan-wave.png"
-                  alt="看山打招呼"
-                  draggable="false"
-                />
-              </div>
+              <GreetingStageFigure />
               <div className="hig-comp-stage-copy">
                 <p className="hig-comp-kicker">看山在这儿，慢慢聊</p>
                 <h2 className="hig-comp-title">嗨，今天想聊些什么？</h2>
@@ -625,7 +689,7 @@ export default function ChatView({
             <div className="hig-comp-row">
               <img
                 className="hig-comp-avatar"
-                src="/assets/iteration/kanshan-search.png"
+                src={KANSHAN_THINKING_GIF}
                 alt="看山思考中"
                 draggable="false"
               />
@@ -647,12 +711,7 @@ export default function ChatView({
         {thread.partial ? (
           <div className="hig-msg-group hig-msg-group--assistant" aria-busy={thread.sending}>
             <div className="hig-comp-row">
-              <img
-                className="hig-comp-avatar"
-                src="/assets/iteration/kanshan-happy.png"
-                alt="看山"
-                draggable="false"
-              />
+              <KanshanReplyAvatar animate />
               <p className="hig-comp-status-text">看山</p>
             </div>
             <div className="hig-msg-row hig-msg-row--assistant">
@@ -837,7 +896,7 @@ export default function ChatView({
                 type="button"
                 className="hig-agent-pill hig-agent-pill--brand"
                 disabled={generatingPlan}
-                onClick={() => handleGenerateDraftFromChat(false, planDecision.firstAction, autoDraftId)}
+                onClick={() => handleGenerateDraftFromChat(false, planDecision?.firstAction, autoDraftId)}
               >
                 <IconSparkle />
                 <span>{generatingPlan ? '正在整理计划…' : retryAutoDraft ? '重试整理计划' : '整理成实践计划'}</span>

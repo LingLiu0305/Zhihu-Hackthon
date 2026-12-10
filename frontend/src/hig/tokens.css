@@ -1211,14 +1211,12 @@
   width: 100%;
   aspect-ratio: 163 / 200;
   border-radius: 14px;
-  background: linear-gradient(155deg, #f8f1e4 0%, #efe3cf 100%);
-  border: 1.5px solid rgba(23, 104, 223, 0.22);
-  box-shadow: inset 0 0 0 4px rgba(255, 255, 255, 0.45), 0 4px 12px rgba(32, 37, 43, 0.06);
+  background: transparent;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 14px 12px;
+  padding: 0;
   overflow: hidden;
 }
 
@@ -1232,10 +1230,10 @@
 }
 
 .hig-journal-cover-art {
-  width: 66%;
-  height: 54%;
-  object-fit: contain;
-  margin-bottom: 6px;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  filter: drop-shadow(0 6px 14px rgba(32, 37, 43, 0.12));
   pointer-events: none;
 }
 
@@ -1347,6 +1345,16 @@
   100% { opacity: 1; transform: translateY(0) scale(1); }
 }
 
+.hig-scene-fox--departing {
+  animation: higFoxDepart 3.4s ease-in-out forwards;
+}
+
+@keyframes higFoxDepart {
+  0% { opacity: 1; transform: translateX(0) scale(1); }
+  45% { opacity: 1; transform: translateX(14px) scale(0.99); }
+  100% { opacity: 0; transform: translateX(34px) scale(0.94); }
+}
+
 .hig-care-bubble {
   position: absolute;
   left: 20px;
@@ -1424,6 +1432,73 @@
   50% { transform: translateY(-6px); }
 }
 
+.hig-screen--fade-in {
+  animation: higHomeFadeIn 0.45s ease-out;
+}
+
+@keyframes higHomeFadeIn {
+  from { opacity: 0.15; }
+  to { opacity: 1; }
+}
+
+.hig-paper-plane-swoop {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 66px;
+  height: 60px;
+  z-index: 12;
+  pointer-events: none;
+  offset-path: path('M 355 500 C 280 435, 195 515, 115 485 C 45 458, 48 372, 128 320');
+  offset-rotate: auto 45deg;
+  offset-anchor: center;
+  animation: higPlanePublishGlide 2.6s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+}
+
+.hig-paper-plane-swoop-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  filter: drop-shadow(0 10px 18px rgba(24, 34, 58, 0.2));
+  animation: higPlaneWingFlutter 2.6s ease-in-out forwards;
+}
+
+@keyframes higPlanePublishGlide {
+  0% {
+    offset-distance: 0%;
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+  }
+  82% {
+    opacity: 0.94;
+  }
+  100% {
+    offset-distance: 100%;
+    opacity: 0;
+  }
+}
+
+@keyframes higPlaneWingFlutter {
+  0% {
+    transform: scale(0.84) rotate(-6deg);
+  }
+  16% {
+    transform: scale(1.08) rotate(5deg);
+  }
+  44% {
+    transform: scale(0.95) rotate(-6deg) skewY(-3deg);
+  }
+  72% {
+    transform: scale(0.62) rotate(4deg) skewY(2deg);
+  }
+  100% {
+    transform: scale(0.16) rotate(-4deg);
+  }
+}
+
 /* ---- Batch 2: B00 Dual Backpack Selection Cards ---- */
 .hig-bag-card {
   width: 100%;
@@ -1478,28 +1553,29 @@
   background: var(--sh-soft);
   border: 1px solid var(--sh-accent);
   border-radius: 18px;
-  padding: 14px;
+  padding: 12px;
   display: flex;
-  gap: 12px;
-  align-items: stretch;
+  gap: 10px;
+  align-items: center;
   width: 100%;
 }
 
 .hig-snow-arch {
-  flex: 0 0 84px;
-  min-height: 98px;
-  border-radius: 42px 42px 12px 12px;
-  background: linear-gradient(180deg, #24407a 0%, #456eb8 100%);
-  color: #ffffff;
+  flex: 0 0 108px;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  font-size: 12px;
-  font-weight: 500;
-  padding: 8px 6px;
-  text-align: center;
+  padding: 0;
+  background: transparent;
+}
+
+.hig-snow-arch-img {
+  width: 100%;
+  height: auto;
+  display: block;
+  object-fit: contain;
+  filter: drop-shadow(0 4px 10px rgba(32, 37, 43, 0.12));
+  pointer-events: none;
 }
 
 .hig-snow-delivery-body {
@@ -1507,10 +1583,10 @@
   min-width: 0;
   background: #ffffff;
   border-radius: 12px;
-  padding: 10px 12px;
+  padding: 9px 10px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
 /* ---- Batch 2: Filter Multi-Select Chips & Checkbox Row ---- */
@@ -1623,7 +1699,7 @@
 
 @media (max-width: 350px) {
   .hig-snow-arch {
-    flex: 0 0 70px;
+    flex: 0 0 92px;
   }
 }
 
@@ -1865,7 +1941,7 @@
 .hig-fox-speech {
   position: absolute;
   left: 50%;
-  top: 41.5%;
+  bottom: 41.5%;
   transform: translateX(-50%);
   z-index: 8;
   max-width: min(270px, 78%);

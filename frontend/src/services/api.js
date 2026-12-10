@@ -60,8 +60,18 @@ export async function postExplore({ goal, requestId }) {
 }
 export async function pollStatus({ exploreId, onStep, signal }) {
   if (USE_MOCK) {
-    for (const step of [{ status: 'exploring', location: '经验森林', currentTask: '整理睡前习惯建议', cardsFound: 0 }, { status: 'returned', location: '雪屋', currentTask: '演示资料已整理', cardsFound: 0 }]) { await wait(500, signal); onStep?.(step) }
-    return { cards: mockCards, cardsFound: 0 }
+    const stages = [
+      { delay: 0, note: { status: 'exploring', location: '雪屋·出发', currentTask: '背上小背包，准备去知乎采风…', cardsFound: 0 } },
+      { delay: 6000, note: { status: 'exploring', location: '雪松林·遇见同路人', currentTask: '穿过雪松林，寻找相似经历的同路人…', cardsFound: 0 } },
+      { delay: 9000, note: { status: 'exploring', location: '问答树屋·听不同看法', currentTask: '到达问答树屋，正在翻阅大家的真实回答…', cardsFound: 1 } },
+      { delay: 9000, note: { status: 'exploring', location: '雪屋·归途中', currentTask: '挑好了有用的经验，正在往雪屋赶回来…', cardsFound: 2 } },
+      { delay: 6000, note: { status: 'returned', location: '雪屋', currentTask: '带回了新的经验，快去背包看看吧～', cardsFound: mockCards.fox?.length || 2 } },
+    ]
+    for (const stage of stages) {
+      if (stage.delay > 0) await wait(stage.delay, signal)
+      onStep?.(stage.note)
+    }
+    return { cards: mockCards, cardsFound: mockCards.fox?.length || 2 }
   }
   const deadline = Date.now() + 70000
   while (true) {
