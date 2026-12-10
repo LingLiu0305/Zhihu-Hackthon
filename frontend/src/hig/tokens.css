@@ -44,9 +44,8 @@
 /* Override outer stage to strictly frame 390×844 on desktop, fluid 100% on narrow mobile */
 .stage.hig-stage {
   position: relative;
-  width: 390px;
-  max-width: 100vw;
   height: min(844px, 100dvh);
+  width: min(390px, 100vw, calc(min(844px, 100dvh) * 390 / 844));
   margin: 0 auto;
   overflow: hidden;
   background: var(--sh-surface);
@@ -820,6 +819,7 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow: hidden;
+  container-type: size;
 }
 
 .hig-scene-bg {
@@ -834,8 +834,13 @@
 }
 
 .hig-scene-room {
+  /* Match the 473 × 1024 background's cover size and bottom crop. */
   position: absolute;
-  inset: 0;
+  left: 50%;
+  bottom: 0;
+  width: max(100cqw, calc(100cqh * 473 / 1024));
+  aspect-ratio: 473 / 1024;
+  translate: -50% 0;
 }
 
 .hig-scene-hotspot {
@@ -852,6 +857,10 @@
 
 .hig-scene-hotspot:active {
   transform: scale(0.97);
+}
+
+.hig-scene-object-hotspot {
+  z-index: 1;
 }
 
 .hig-scene-hotspot--static {
@@ -889,6 +898,7 @@
 
 .hig-scene-pill {
   position: absolute;
+  translate: -50% 0;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -910,6 +920,11 @@
 
 .hig-scene-pill:active {
   transform: scale(0.96);
+}
+
+.hig-scene-memo-label {
+  top: calc(100% + 4px);
+  left: 50%;
 }
 
 .hig-scene-badge {

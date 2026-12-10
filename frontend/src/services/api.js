@@ -9,7 +9,7 @@ const wait = (ms, signal) => new Promise((resolve, reject) => {
   const id = setTimeout(finish, ms)
   signal?.addEventListener('abort', abort, { once: true })
 })
-export function unwrapResponse(body, status = 200, path = '/api') {
+function unwrapResponse(body, status = 200, path = '/api') {
   if (status < 200 || status >= 300 || body?.ok === false) {
     const error = new Error(body?.error?.message || `接口 ${path} 请求失败（HTTP ${status}）`)
     error.status = status
@@ -18,10 +18,30 @@ export function unwrapResponse(body, status = 200, path = '/api') {
   }
   return body?.ok === true && 'data' in body ? body.data : body
 }
-export function exchangePayload({ exploreId, feedback, selectedCardIds = [], goal, attemptedAction }) {
+function exchangePayload({ exploreId, feedback, selectedCardIds = [], goal, attemptedAction }) {
   return { exploreId, feedback, selectedCardIds: selectedCardIds.filter(id => typeof id === 'string'), goal, ...(attemptedAction?.trim() ? { attemptedAction: attemptedAction.trim() } : {}) }
 }
+
+let sessionReady
+
+function ensureSession() {
+  // Parallel first requests can receive different anonymous cookies and orphan a saved reply.
+  sessionReady ??= fetch('/api/conversation', {
+    credentials: 'same-origin',
+    signal: AbortSignal.timeout(10_000),
+  }).then(async response => {
+    unwrapResponse(await response.json(), response.status, '/api/conversation')
+  }).catch(error => {
+    sessionReady = undefined
+    throw error
+  })
+  return sessionReady
+}
+
 export async function request(path, options = {}, { timeoutMs, onFrame } = {}) {
+  options.signal?.throwIfAborted()
+  await ensureSession()
+  options.signal?.throwIfAborted()
   const controller = new AbortController()
   const externalSignal = options.signal
   let timedOut = false

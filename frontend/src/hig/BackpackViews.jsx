@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import backpack from './art/backpack.webp'
+import kanshanBackpack from './art/kanshan-backpack.webp'
 import {
   BottomSheet,
   Button,
@@ -562,7 +564,7 @@ export function DualBackpackView({
         <button type="button" className="hig-bag-card hig-bag-card--mine" onClick={onOpenMine}>
           <img
             className="hig-bag-card-art"
-            src="/assets/main-menu-v1/01_functions/backpack.png"
+            src={backpack}
             alt=""
             draggable="false"
           />
@@ -585,7 +587,7 @@ export function DualBackpackView({
           ) : null}
           <img
             className="hig-bag-card-art"
-            src="/assets/main-menu-v1/01_functions/kanshan-backpack.png"
+            src={kanshanBackpack}
             alt=""
             draggable="false"
           />

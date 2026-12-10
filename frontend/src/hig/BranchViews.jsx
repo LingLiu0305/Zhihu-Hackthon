@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { generatePublicShareDraft } from '../services/api.js'
+import background from './art/background.webp'
 import {
   BottomSheet,
   Button,
@@ -118,7 +119,7 @@ export function CareChatView({
   return (
     <div className="hig-screen" data-artboard="P05">
       <div className="hig-chat-bg-wrap" aria-hidden="true">
-        <img className="hig-chat-bg-img" src="/assets/main-menu-v1/00_background/background.png" alt="" />
+        <img className="hig-chat-bg-img" src={background} alt="" />
         <div className="hig-chat-bg-fade" />
       </div>
       <div className="hig-topnav-scrim" aria-hidden="true" />

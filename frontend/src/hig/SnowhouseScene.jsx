@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChatComposer, HomeIndicator, TopNav } from './components.jsx'
+import KanshanAnimation from './KanshanAnimation.jsx'
+import background from './art/background.webp'
+import kanshanIdle from './art/kanshan-idle.webp'
+import kanshanGreet from './art/kanshan-greet.webp'
+import kanshanBounce from './art/kanshan-bounce.webp'
+import kanshanTired from './art/kanshan-tired.webp'
+import kanshanWalk from './art/kanshan-walk.webp'
+import kanshanUnpack from './art/kanshan-unpack.webp'
+import kanshanUnpackEnd from './art/kanshan-unpack-end.webp'
 
-const ASSET_ROOT = '/assets/main-menu-v1/'
-const KANSHAN_IDLE_SRC = `${ASSET_ROOT}03_character/kanshan-idle.png`
-const KANSHAN_WALK_GIF = `${ASSET_ROOT}03_character/kanshan-walk.gif`
-const KANSHAN_UNPACK_GIF = `${ASSET_ROOT}03_character/kanshan-unpack.gif`
-const KANSHAN_UNPACK_END = `${ASSET_ROOT}03_character/kanshan-unpack-end.png`
 const MEMO_NOTES = [
   '/assets/memo-notes/note-1.png',
   '/assets/memo-notes/note-2.png',
@@ -13,11 +17,7 @@ const MEMO_NOTES = [
   '/assets/memo-notes/note-4.png',
   '/assets/memo-notes/note-5.png',
 ]
-const KANSHAN_GIFS = [
-  { src: `${ASSET_ROOT}03_character/kanshan-greet.gif`, durationMs: 4020 },
-  { src: `${ASSET_ROOT}03_character/kanshan-bounce.gif`, durationMs: 4020 },
-  { src: `${ASSET_ROOT}03_character/kanshan-tired.gif`, durationMs: 4020 },
-]
+const KANSHAN_ANIMATIONS = [kanshanGreet, kanshanBounce, kanshanTired]
 
 const COMPANION_GREETINGS = [
   '嗨，我在雪屋里呢～今天过得怎么样？',
@@ -26,16 +26,16 @@ const COMPANION_GREETINGS = [
   '偶尔什么都不做、发会儿呆也没关系的。',
 ]
 
-const SCENE_LAYOUT_KEY = 'kanshan-scene-layout-v1'
+const SCENE_LAYOUT_KEY = 'kanshan-scene-layout-v3'
+const PREVIOUS_SCENE_LAYOUT_KEY = 'kanshan-scene-layout-v2'
 const DEFAULT_SCENE_LAYOUT = {
-  memo: { label: '便签板', left: 64, top: 34.5, width: 31, height: 16 },
-  memoNote: { label: '外出便签', left: 68.8, top: 34.5, width: 21.8, height: 12.5 },
-  backpack: { label: '背包图标', left: 5, top: 62.2, width: 26.5, height: 13 },
-  journal: { label: '手帐图标', left: 67.5, top: 61.7, width: 31, height: 15 },
+  memo: { label: '便签板', left: 60.5, top: 34.7, width: 32, height: 14.3 },
+  memoNote: { label: '外出便签', left: 64, top: 36.5, width: 25, height: 10.5 },
+  backpack: { label: '背包图标', left: 1.5, top: 60.8, width: 29, height: 15 },
+  journal: { label: '手帐图标', left: 62, top: 66.5, width: 31, height: 11.5 },
   kanshan: { label: '看山', left: 22, top: 55, width: 56, height: 28 },
-  memoPill: { label: '便签标签', left: 68.5, top: 48.8 },
-  backpackPill: { label: '背包标签', left: 12.5, top: 75.5 },
-  journalPill: { label: '手帐标签', left: 75.6, top: 75.5 },
+  backpackPill: { label: '背包标签', left: 16, top: 76.3 },
+  journalPill: { label: '手帐标签', left: 77.5, top: 78.5 },
 }
 
 function round1(v) {
@@ -44,11 +44,14 @@ function round1(v) {
 
 function readSceneLayout() {
   try {
-    const raw = JSON.parse(localStorage.getItem(SCENE_LAYOUT_KEY) || 'null')
+    const current = localStorage.getItem(SCENE_LAYOUT_KEY)
+    const raw = JSON.parse(current || localStorage.getItem(PREVIOUS_SCENE_LAYOUT_KEY) || 'null')
     if (!raw || typeof raw !== 'object') return DEFAULT_SCENE_LAYOUT
     const next = {}
     for (const [k, def] of Object.entries(DEFAULT_SCENE_LAYOUT)) {
-      next[k] = { ...def, ...(raw[k] && typeof raw[k] === 'object' ? raw[k] : {}) }
+      // Older previews may have saved the note board at the pre-crop position.
+      const saved = !current && k === 'memo' ? null : raw[k]
+      next[k] = { ...def, ...(saved && typeof saved === 'object' ? saved : {}) }
     }
     return next
   } catch {
@@ -78,7 +81,7 @@ export default function SnowhouseScene({
 }) {
   const [foxSpeech, setFoxSpeech] = useState('')
   const [foxHopping, setFoxHopping] = useState(false)
-  const [activeGif, setActiveGif] = useState(null)
+  const [animation, setAnimation] = useState(null)
   const [layoutMode, setLayoutMode] = useState(() =>
     typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('layout') === '1'
   )
@@ -103,10 +106,9 @@ export default function SnowhouseScene({
     }
   }, [away])
   const tapCountRef = useRef(0)
-  const gifNonceRef = useRef(0)
+  const playbackRef = useRef(0)
   const speechTimerRef = useRef(null)
   const hopTimerRef = useRef(null)
-  const gifTimerRef = useRef(null)
 
   useEffect(() => {
     try {
@@ -212,10 +214,13 @@ export default function SnowhouseScene({
     () => () => {
       clearTimeout(speechTimerRef.current)
       clearTimeout(hopTimerRef.current)
-      clearTimeout(gifTimerRef.current)
     },
     []
   )
+
+  useEffect(() => {
+    if (away) setAnimation(null)
+  }, [away])
 
   function handlePetKanshan() {
     const dynamicLines = []
@@ -229,11 +234,8 @@ export default function SnowhouseScene({
     const nextLine = pool[tapCountRef.current % pool.length]
     tapCountRef.current += 1
 
-    const picked = KANSHAN_GIFS[Math.floor(Math.random() * KANSHAN_GIFS.length)]
-    const nonce = ++gifNonceRef.current
-    setActiveGif({ src: picked.src, nonce })
-    clearTimeout(gifTimerRef.current)
-    gifTimerRef.current = setTimeout(() => setActiveGif(null), picked.durationMs)
+    const src = KANSHAN_ANIMATIONS[Math.floor(Math.random() * KANSHAN_ANIMATIONS.length)]
+    setAnimation({ src, playback: ++playbackRef.current })
 
     setFoxSpeech(nextLine)
     setFoxHopping(false)
@@ -269,7 +271,7 @@ export default function SnowhouseScene({
       <div className="hig-scene-layer">
         <img
           className="hig-scene-bg"
-          src={`${ASSET_ROOT}00_background/background.png`}
+          src={background}
           alt=""
           draggable="false"
         />
@@ -299,57 +301,58 @@ export default function SnowhouseScene({
           </button>
         ) : null}
 
+        {layoutMode ? (
+          <div className="hig-layout-bar" onPointerDown={(e) => e.stopPropagation()}>
+            <div className="hig-layout-bar-info">
+              <strong>{sceneLayout[selectedKey]?.label}</strong>
+              <span>
+                L:{sceneLayout[selectedKey]?.left}% T:{sceneLayout[selectedKey]?.top}%
+                {typeof sceneLayout[selectedKey]?.width === 'number'
+                  ? ` W:${sceneLayout[selectedKey].width}% H:${sceneLayout[selectedKey].height}%`
+                  : ''}
+              </span>
+            </div>
+            <div className="hig-layout-bar-actions">
+              {typeof sceneLayout[selectedKey]?.width === 'number' ? (
+                <>
+                  <button type="button" onClick={() => nudgeScale(-2)}>缩小</button>
+                  <button type="button" onClick={() => nudgeScale(2)}>放大</button>
+                </>
+              ) : null}
+              <button type="button" onClick={copySceneLayout}>{copiedLayout ? '已复制' : '复制坐标'}</button>
+              <button type="button" onClick={resetSceneLayout}>重置</button>
+              <button type="button" className="hig-layout-bar-done" onClick={exitLayoutMode}>完成</button>
+            </div>
+          </div>
+        ) : null}
+        {planeState === 'publish-fly' ? (
+          <div className="hig-paper-plane-swoop" aria-hidden="true">
+            <img
+              className="hig-paper-plane-swoop-img"
+              src="/assets/iteration/paper-plane.png"
+              alt=""
+              draggable="false"
+            />
+          </div>
+        ) : null}
         <div ref={roomRef} className={`hig-scene-room ${layoutMode ? 'hig-scene-room--editing' : ''}`}>
-          {layoutMode ? (
-            <div className="hig-layout-bar" onPointerDown={(e) => e.stopPropagation()}>
-              <div className="hig-layout-bar-info">
-                <strong>{sceneLayout[selectedKey]?.label}</strong>
-                <span>
-                  L:{sceneLayout[selectedKey]?.left}% T:{sceneLayout[selectedKey]?.top}%
-                  {typeof sceneLayout[selectedKey]?.width === 'number'
-                    ? ` W:${sceneLayout[selectedKey].width}% H:${sceneLayout[selectedKey].height}%`
-                    : ''}
-                </span>
-              </div>
-              <div className="hig-layout-bar-actions">
-                {typeof sceneLayout[selectedKey]?.width === 'number' ? (
-                  <>
-                    <button type="button" onClick={() => nudgeScale(-2)}>缩小</button>
-                    <button type="button" onClick={() => nudgeScale(2)}>放大</button>
-                  </>
-                ) : null}
-                <button type="button" onClick={copySceneLayout}>{copiedLayout ? '已复制' : '复制坐标'}</button>
-                <button type="button" onClick={resetSceneLayout}>重置</button>
-                <button type="button" className="hig-layout-bar-done" onClick={exitLayoutMode}>完成</button>
-              </div>
-            </div>
-          ) : null}
-          {planeState === 'publish-fly' ? (
-            <div className="hig-paper-plane-swoop" aria-hidden="true">
-              <img
-                className="hig-paper-plane-swoop-img"
-                src="/assets/iteration/paper-plane.png"
-                alt=""
-                draggable="false"
-              />
-            </div>
-          ) : null}
-
-          {/* 看山的便签 */}
+          {/* 看山的便签（底图已包含便签板，此处仅保留透明点击热区） */}
           <button
             type="button"
-            className={`hig-scene-hotspot ${layoutMode ? 'hig-layout-item' : ''} ${layoutMode && selectedKey === 'memo' ? 'hig-layout-item--active' : ''}`}
+            className={`hig-scene-hotspot hig-scene-object-hotspot ${layoutMode ? 'hig-layout-item' : ''} ${layoutMode && selectedKey === 'memo' ? 'hig-layout-item--active' : ''}`}
             style={{
               left: `${sceneLayout.memo.left}%`,
               top: `${sceneLayout.memo.top}%`,
               width: `${sceneLayout.memo.width}%`,
               height: `${sceneLayout.memo.height}%`,
             }}
-            aria-label="看山的便签"
+            aria-label={away ? '看山外出中，打开看山的便签' : '看山的便签'}
             onPointerDown={startDragItem('memo')}
             onClick={(e) => (layoutMode ? e.preventDefault() : onOpenMemo())}
           >
-            <img src={`${ASSET_ROOT}01_functions/memo.png`} alt="" draggable="false" />
+            <span className="hig-scene-pill hig-scene-memo-label">
+              {away ? '看山外出中' : '看山的便签'}
+            </span>
             {layoutMode && selectedKey === 'memo' ? (
               <span className="hig-layout-handle" onPointerDown={startDragItem('memo', 'resize')} />
             ) : null}
@@ -380,10 +383,10 @@ export default function SnowhouseScene({
             </div>
           ) : null}
 
-          {/* 双背包 */}
+          {/* 双背包（底图已包含背包，此处仅保留透明点击热区） */}
           <button
             type="button"
-            className={`hig-scene-hotspot ${layoutMode ? 'hig-layout-item' : ''} ${layoutMode && selectedKey === 'backpack' ? 'hig-layout-item--active' : ''}`}
+            className={`hig-scene-hotspot hig-scene-object-hotspot ${layoutMode ? 'hig-layout-item' : ''} ${layoutMode && selectedKey === 'backpack' ? 'hig-layout-item--active' : ''}`}
             style={{
               left: `${sceneLayout.backpack.left}%`,
               top: `${sceneLayout.backpack.top}%`,
@@ -394,16 +397,15 @@ export default function SnowhouseScene({
             onPointerDown={startDragItem('backpack')}
             onClick={(e) => (layoutMode ? e.preventDefault() : onOpenBackpack())}
           >
-            <img src={`${ASSET_ROOT}01_functions/backpack.png`} alt="" draggable="false" />
             {layoutMode && selectedKey === 'backpack' ? (
               <span className="hig-layout-handle" onPointerDown={startDragItem('backpack', 'resize')} />
             ) : null}
           </button>
 
-          {/* 我的手帐 */}
+          {/* 我的手帐（底图已包含小木凳和手帐本，此处仅保留透明点击热区） */}
           <button
             type="button"
-            className={`hig-scene-hotspot ${layoutMode ? 'hig-layout-item' : ''} ${layoutMode && selectedKey === 'journal' ? 'hig-layout-item--active' : ''}`}
+            className={`hig-scene-hotspot hig-scene-object-hotspot ${layoutMode ? 'hig-layout-item' : ''} ${layoutMode && selectedKey === 'journal' ? 'hig-layout-item--active' : ''}`}
             style={{
               left: `${sceneLayout.journal.left}%`,
               top: `${sceneLayout.journal.top}%`,
@@ -414,7 +416,6 @@ export default function SnowhouseScene({
             onPointerDown={startDragItem('journal')}
             onClick={(e) => (layoutMode ? e.preventDefault() : onOpenJournal())}
           >
-            <img src={`${ASSET_ROOT}01_functions/journal.png`} alt="" draggable="false" />
             {layoutMode && selectedKey === 'journal' ? (
               <span className="hig-layout-handle" onPointerDown={startDragItem('journal', 'resize')} />
             ) : null}
@@ -447,28 +448,29 @@ export default function SnowhouseScene({
               onPointerDown={startDragItem('kanshan')}
               onClick={(e) => (layoutMode ? e.preventDefault() : handlePetKanshan())}
             >
-              <img
-                key={
-                  activeGif
-                    ? activeGif.nonce
-                    : justReturned === 'playing'
-                    ? `unpack-${unpackNonce}`
-                    : justReturned === 'ended' || justReturned === 'fade-out'
-                    ? 'unpack-end'
-                    : 'idle'
-                }
-                src={
-                  activeGif
-                    ? `${activeGif.src}?t=${activeGif.nonce}`
-                    : justReturned === 'playing'
-                    ? `${KANSHAN_UNPACK_GIF}?t=${unpackNonce}`
-                    : justReturned === 'ended' || justReturned === 'fade-out'
-                    ? KANSHAN_UNPACK_END
-                    : KANSHAN_IDLE_SRC
-                }
-                alt="看山"
-                draggable="false"
-              />
+              {animation ? (
+                <KanshanAnimation
+                  key={animation.playback}
+                  src={animation.src}
+                  fallback={kanshanIdle}
+                  duration={4020}
+                  onEnd={() => setAnimation(null)}
+                  alt="看山"
+                  draggable="false"
+                />
+              ) : justReturned === 'playing' ? (
+                <KanshanAnimation
+                  key={`unpack-${unpackNonce}`}
+                  src={kanshanUnpack}
+                  fallback={kanshanIdle}
+                  alt="看山"
+                  draggable="false"
+                />
+              ) : justReturned === 'ended' || justReturned === 'fade-out' ? (
+                <img src={kanshanUnpackEnd} alt="看山" draggable="false" />
+              ) : (
+                <img src={kanshanIdle} alt="看山" draggable="false" />
+              )}
               {layoutMode && selectedKey === 'kanshan' ? (
                 <span className="hig-layout-handle" onPointerDown={startDragItem('kanshan', 'resize')} />
               ) : null}
@@ -484,21 +486,11 @@ export default function SnowhouseScene({
               }}
               aria-hidden="true"
             >
-              <img src={KANSHAN_WALK_GIF} alt="" draggable="false" />
+              <KanshanAnimation src={kanshanWalk} fallback={kanshanIdle} alt="" draggable="false" />
             </div>
           ) : null}
 
           {/* 1207 暖奶白实物入口胶囊标签 */}
-          <button
-            type="button"
-            className={`hig-scene-pill ${layoutMode ? 'hig-layout-item' : ''} ${layoutMode && selectedKey === 'memoPill' ? 'hig-layout-item--active' : ''}`}
-            style={{ left: `${sceneLayout.memoPill.left}%`, top: `${sceneLayout.memoPill.top}%` }}
-            onPointerDown={startDragItem('memoPill')}
-            onClick={(e) => (layoutMode ? e.preventDefault() : onOpenMemo())}
-          >
-            {away ? '看山外出中' : '看山的便签'}
-          </button>
-
           <button
             type="button"
             className={`hig-scene-pill ${layoutMode ? 'hig-layout-item' : ''} ${layoutMode && selectedKey === 'backpackPill' ? 'hig-layout-item--active' : ''}`}

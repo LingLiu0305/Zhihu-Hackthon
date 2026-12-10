@@ -2,15 +2,7 @@
 :root {
   --snow-night: #1b2a4a;
   --snow-night-2: #243a63;
-  --wood: #8a5a3b;
-  --wood-light: #b5825a;
-  --warm: #f3c27a;
-  --warm-glow: #ffdca0;
-  --scarf: #3f9c7c;
-  --paper: #fdf6e8;
   --ink: #3a2e22;
-  --muted: #8d9bb5;
-  --radius: 16px;
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -36,139 +28,13 @@ body {
   background: linear-gradient(180deg, var(--snow-night) 0%, var(--snow-night-2) 100%);
 }
 
-/* ---- 图层：从下往上 1→6 ---- */
-.layer { position: absolute; inset: 0; }
-.layer-bg { z-index: 1; }
-.layer-room { z-index: 2; }
-.layer-object { z-index: 3; }
-.layer-character { z-index: 4; }
-.layer-fx { z-index: 5; pointer-events: none; }
-.layer-ui { z-index: 6; }
-
-/* 临时背景（美术未到时的占位） */
-.placeholder-bg {
-  position: absolute; inset: 0;
-  background:
-    radial-gradient(120% 60% at 50% 0%, #2d4a7a 0%, transparent 60%),
-    linear-gradient(180deg, #22365c 0%, #16233f 55%, #0f1830 100%);
-}
-.placeholder-room {
-  position: absolute; left: 24px; right: 24px; bottom: 0; height: 60%;
-  background: linear-gradient(180deg, var(--wood-light), var(--wood));
-  border-radius: 24px 24px 0 0;
-  box-shadow: inset 0 8px 30px rgba(0,0,0,.25);
-  opacity: .92;
-}
-
-/* 可点击热点 */
-.hotspot {
-  position: absolute;
-  display: flex; align-items: center; justify-content: center;
-  border: 1.5px dashed rgba(255,255,255,.35);
-  border-radius: 14px;
-  color: #fff; font-size: 13px; letter-spacing: 1px;
-  background: rgba(255,255,255,.06);
-  cursor: pointer; user-select: none;
-  transition: transform .12s ease, background .2s ease;
-}
-.hotspot:active { transform: scale(.96); background: rgba(255,255,255,.14); }
-.hotspot--fox   { left: 120px; top: 440px; width: 150px; height: 190px; }
-.hotspot--window{ left: 44px;  top: 150px; width: 120px; height: 120px; }
-.hotspot--note  { left: 250px; top: 170px; width: 100px; height: 120px; }
-.hotspot--bag   { left: 60px;  top: 650px; width: 110px; height: 90px; }
-.hotspot--journal{ left: 230px; top: 650px; width: 110px; height: 90px; }
-.hotspot--cushion{ left: 150px; top: 700px; width: 90px;  height: 70px; }
-
-/* 看山不在屋里时的提示 */
-.fox-away {
-  position: absolute; left: 120px; top: 460px; width: 150px; height: 160px;
-  display: flex; align-items: center; justify-content: center;
-  color: var(--muted); font-size: 13px; text-align: center;
-}
-
-/* ---- 浮层 ---- */
-.overlay {
-  position: absolute; inset: 0; z-index: 6;
-  background: rgba(10,16,30,.55);
-  display: flex; align-items: flex-end;
-  animation: fade .2s ease;
-}
-@keyframes fade { from { opacity: 0 } to { opacity: 1 } }
-.panel {
-  width: 100%; max-height: 86%;
-  background: var(--paper);
-  border-radius: 20px 20px 0 0;
-  padding: 18px 18px 26px;
-  overflow-y: auto;
-  animation: rise .22s ease;
-}
-@keyframes rise { from { transform: translateY(24px) } to { transform: translateY(0) } }
-.panel h2 { margin: 2px 0 12px; font-size: 18px; color: var(--ink); }
-.panel .row { display: flex; gap: 8px; align-items: center; }
-.panel .close {
-  position: absolute; right: 16px; margin-top: -2px;
-  background: none; border: none; font-size: 22px; color: var(--muted); cursor: pointer;
-}
-
 textarea, input {
   width: 100%; border: 1px solid #e3d6bd; border-radius: 10px;
   padding: 10px; font-size: 14px; background: #fffdf7; color: var(--ink);
   font-family: inherit; resize: vertical;
 }
 
-.btn {
-  border: none; border-radius: 12px; padding: 12px 16px; font-size: 15px;
-  background: var(--warm); color: #5a3d1a; font-weight: 600; cursor: pointer;
-}
-.btn:active { filter: brightness(.95); }
-.btn--ghost { background: #efe6d2; color: #6b5a3f; }
-.btn--full { width: 100%; }
-
-.card {
-  border: 1px solid #e7dcc3; border-radius: 12px; padding: 12px; margin-bottom: 10px;
-  background: #fffdf7;
-}
-.card--on { border-color: var(--scarf); box-shadow: 0 0 0 2px rgba(63,156,124,.25); }
-.card .title { font-weight: 600; margin-bottom: 4px; }
-.card .meta { font-size: 12px; color: var(--muted); margin-top: 6px; }
-.demo-tag {
-  display: inline-block; font-size: 11px; color: #b4702b;
-  background: #fbe8cf; border-radius: 6px; padding: 1px 6px; margin-left: 6px;
-}
-.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.note-board {
-  background: #fff7e2; border: 1px dashed #d9c08a; border-radius: 12px; padding: 14px;
-  line-height: 1.6;
-}
-.status-bar {
-  position: absolute; top: 10px; left: 10px; z-index: 6;
-  font-size: 11px; color: #cdd7ea; background: rgba(0,0,0,.3);
-  padding: 4px 8px; border-radius: 8px;
-}
-.error-box { background: #fdecec; border: 1px solid #f3b4b4; color: #a33; border-radius: 10px; padding: 12px; }
-
-/* Scene 的空白透明层不拦截物件点击，热点保留点击能力。 */
-.layer-bg, .layer-room, .layer-object, .layer-character { pointer-events: none; }
-.layer-object .hotspot, .layer-character .hotspot { pointer-events: auto; }
 .stage { width: min(100vw, 430px); height: 100vh; height: 100dvh; min-height: 0; }
-.overlay { position: absolute; inset: 0; z-index: 10; }
-.panel { position: relative; min-width: 0; max-height: min(94%, 760px); padding-bottom: max(24px, env(safe-area-inset-bottom)); overscroll-behavior: contain; }
-.panel .close { top: 10px; right: 16px; margin-top: 0; z-index: 1; }
-.card-button { display:block; width:100%; text-align:left; font:inherit; color:inherit; cursor:pointer; }
-.panel .row { flex-wrap:wrap; }
 @media (max-width: 600px) {
   .stage { width:100vw; }
-  .hotspot--bag { left:8%; bottom:10%; top:auto; width:34%; height:10%; }
-  .hotspot--journal { right:8%; left:auto; bottom:10%; top:auto; width:34%; height:10%; }
-  .hotspot--cushion { display:none; }
-  .hotspot--fox { left:30%; top:52%; width:40%; height:22%; }
-  .hotspot--window { left:8%; top:18%; width:32%; height:15%; }
-  .hotspot--note { right:8%; left:auto; top:18%; width:28%; height:15%; }
-  .grid2 { grid-template-columns:1fr; }
-  .panel .btn { max-width:100%; }
-}
-@media (max-height: 600px) {
-  .hotspot--bag, .hotspot--journal { bottom:5%; height:12%; }
-  .hotspot--fox { top:46%; height:24%; }
-  .panel { max-height:96%; padding-top:12px; padding-bottom:max(16px, env(safe-area-inset-bottom)); }
 }

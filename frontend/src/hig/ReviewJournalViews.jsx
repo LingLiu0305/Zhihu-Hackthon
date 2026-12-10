@@ -42,7 +42,7 @@ export function ReviewView({ practice, submitting, onBack, onUpdateReviewDraft, 
       className="hig-screen"
       data-artboard={editSheetOpen ? 'R01-C' : allAnswered ? 'R01-A' : 'R01'}
     >
-      <TopNav title="轻量复盘" leftKind="back" onLeft={onBack} />
+      <TopNav title="复盘" leftKind="back" onLeft={onBack} />
 
       <div className="hig-scroll">
         <h2 className="hig-page-title" style={{ fontSize: 22, lineHeight: '30px' }}>

@@ -40,6 +40,8 @@ npm.cmd run dev
 
 后端监听 `http://localhost:8787`。前端 Vite 配置会将 `/api` 代理到 `http://localhost:8787`；部署时 H5 与 `/api` 应同源。不要在前端目录运行后端命令，也不要在后端目录安装前端依赖。
 
+如需用本地 H5 验证线上已有的知乎检索与回答，在 `frontend/.env.local` 中设 `VITE_USE_MOCK=false`，并把 `KANSHAN_DEV_API_TARGET` 设为线上 HTTPS 站点的根地址。浏览器继续向本地同源 `/api` 发送请求，由 Vite 转发给该站点。用 `/api/health` 检查代理是否连通。本地预览会话和线上站点直访问的浏览器会话各自独立。
+
 ## API 契约与限制
 
 根目录 [API.md](../API.md) 是接口契约唯一维护版本，`frontend/API.md` 仅提供链接入口。新版 `POST /api/exchange` 要求 `exploreId`，`selectedCardIds` 仅为本轮 `cards.fox` 的选中 ID 数组且允许空数组；后端应校验任务与卡片归属。API 文档是目标契约，不代表后端实现已上线。后端会话隔离及持久化应以实际服务实现为准；后端当前进程内存手账重启会清空。后端不兼容新版契约时，连接模式下相关请求可能返回业务错误，前端会显示错误，不会将其伪装成成功。

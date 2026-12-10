@@ -16,70 +16,66 @@ import {
 import { buildDraftFromMessage, formatShortDate, MULTI_STAGE_TEMPLATE } from './practiceStore.js'
 import { discussExperience as requestExperienceDiscussion, postPlanDraft } from '../services/api.js'
 import { newId } from '../wireframe/id.js'
+import KanshanAnimation from './KanshanAnimation.jsx'
+import background from './art/background.webp'
+import kanshanGreet from './art/kanshan-greet.webp'
+import kanshanIdle from './art/kanshan-idle.webp'
+import kanshanBounce from './art/kanshan-bounce.webp'
+import kanshanBounceEnd from './art/kanshan-bounce-end.webp'
+import kanshanTired from './art/kanshan-tired.webp'
+import kanshanTiredEnd from './art/kanshan-tired-end.webp'
 
-const GREET_GIF_SRC = '/assets/main-menu-v1/03_character/kanshan-greet.gif'
-const GREET_IDLE_SRC = '/assets/main-menu-v1/03_character/kanshan-idle.png'
-const GREET_GIF_DURATION_MS = 4020
+const ANIMATION_DURATION_MS = 4020
 const KANSHAN_HAPPY_SRC = '/assets/iteration/kanshan-happy.png'
-const KANSHAN_THINKING_GIF = '/assets/main-menu-v1/03_character/kanshan-bounce.gif'
 const KANSHAN_REPLY_DELAY_MS = 1000
-const KANSHAN_POST_REPLY_GIFS = [
-  {
-    gif: '/assets/main-menu-v1/03_character/kanshan-bounce.gif',
-    end: '/assets/main-menu-v1/03_character/kanshan-bounce-end.png',
-  },
-  {
-    gif: '/assets/main-menu-v1/03_character/kanshan-tired.gif',
-    end: '/assets/main-menu-v1/03_character/kanshan-tired-end.png',
-  },
+const KANSHAN_POST_REPLY_ANIMATIONS = [
+  { src: kanshanBounce, end: kanshanBounceEnd },
+  { src: kanshanTired, end: kanshanTiredEnd },
 ]
 
 function KanshanReplyAvatar({ animate = false }) {
   const [picked, setPicked] = useState(() => {
     if (!animate) return null
-    return KANSHAN_POST_REPLY_GIFS[Math.floor(Math.random() * KANSHAN_POST_REPLY_GIFS.length)]
+    return KANSHAN_POST_REPLY_ANIMATIONS[Math.floor(Math.random() * KANSHAN_POST_REPLY_ANIMATIONS.length)]
   })
   const [phase, setPhase] = useState(() => (animate ? 'wait' : 'static'))
-  const [playNonce, setPlayNonce] = useState(() => Date.now())
-  const timerRef = useRef({ start: null, end: null })
+  const [playback, setPlayback] = useState(0)
 
   useEffect(() => {
-    if (!picked) return undefined
-    clearTimeout(timerRef.current.start)
-    clearTimeout(timerRef.current.end)
-    if (phase === 'wait') {
-      timerRef.current.start = setTimeout(() => {
-        setPhase('playing')
-        timerRef.current.end = setTimeout(() => setPhase('ended'), GREET_GIF_DURATION_MS)
-      }, KANSHAN_REPLY_DELAY_MS)
-    } else if (phase === 'playing') {
-      timerRef.current.end = setTimeout(() => setPhase('ended'), GREET_GIF_DURATION_MS)
-    }
-    return () => {
-      clearTimeout(timerRef.current.start)
-      clearTimeout(timerRef.current.end)
-    }
-  }, [picked, phase, playNonce])
+    if (!picked || phase !== 'wait') return undefined
+    const startTimer = setTimeout(() => setPhase('playing'), KANSHAN_REPLY_DELAY_MS)
+    return () => clearTimeout(startTimer)
+  }, [picked, phase])
 
   function handleReplay() {
-    const next = KANSHAN_POST_REPLY_GIFS[Math.floor(Math.random() * KANSHAN_POST_REPLY_GIFS.length)]
+    const next = KANSHAN_POST_REPLY_ANIMATIONS[Math.floor(Math.random() * KANSHAN_POST_REPLY_ANIMATIONS.length)]
     setPicked(next)
-    setPlayNonce(Date.now())
+    setPlayback((n) => n + 1)
     setPhase('playing')
   }
 
-  const src =
-    !picked || phase === 'wait'
-      ? KANSHAN_HAPPY_SRC
-      : phase === 'playing'
-      ? `${picked.gif}?t=${playNonce}`
-      : picked.end
+  if (phase === 'playing' && picked) {
+    return (
+      <KanshanAnimation
+        key={playback}
+        className="hig-comp-avatar"
+        style={{ pointerEvents: 'auto', cursor: 'pointer' }}
+        src={picked.src}
+        fallback={KANSHAN_HAPPY_SRC}
+        duration={ANIMATION_DURATION_MS}
+        onEnd={() => setPhase('ended')}
+        alt="看山"
+        draggable="false"
+        onClick={handleReplay}
+      />
+    )
+  }
 
   return (
     <img
       className="hig-comp-avatar"
       style={{ pointerEvents: 'auto', cursor: 'pointer' }}
-      src={src}
+      src={phase === 'ended' && picked ? picked.end : KANSHAN_HAPPY_SRC}
       alt="看山"
       draggable="false"
       onClick={handleReplay}
@@ -89,16 +85,10 @@ function KanshanReplyAvatar({ animate = false }) {
 
 function GreetingStageFigure() {
   const [playing, setPlaying] = useState(true)
-  const [nonce, setNonce] = useState(() => Date.now())
-
-  useEffect(() => {
-    if (!playing) return undefined
-    const timer = setTimeout(() => setPlaying(false), GREET_GIF_DURATION_MS)
-    return () => clearTimeout(timer)
-  }, [playing, nonce])
+  const [playback, setPlayback] = useState(0)
 
   function handleReplay() {
-    setNonce(Date.now())
+    setPlayback((n) => n + 1)
     setPlaying(true)
   }
 
@@ -111,13 +101,18 @@ function GreetingStageFigure() {
       onClick={handleReplay}
     >
       <div className="hig-comp-stage-shadow" aria-hidden="true" />
-      <img
-        key={playing ? `greet-${nonce}` : 'idle'}
-        className="hig-comp-stage-img"
-        src={playing ? `${GREET_GIF_SRC}?t=${nonce}` : GREET_IDLE_SRC}
-        alt="看山打招呼"
-        draggable="false"
-      />
+      {playing ? (
+        <KanshanAnimation
+          key={playback}
+          className="hig-comp-stage-img"
+          src={kanshanGreet}
+          fallback={kanshanIdle}
+          duration={ANIMATION_DURATION_MS}
+          onEnd={() => setPlaying(false)}
+          alt="看山打招呼"
+          draggable="false"
+        />
+      ) : <img className="hig-comp-stage-img" src={kanshanIdle} alt="看山打招呼" draggable="false" />}
     </button>
   )
 }
@@ -535,19 +530,6 @@ export default function ChatView({
               </svg>
               <span>复制</span>
             </button>
-            {isLastAssistant ? (
-              <button
-                type="button"
-                className="hig-msg-action-btn"
-                aria-label="重新生成"
-                onClick={() => onShowToast('当前对话接口暂未支持重新生成')}
-              >
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <path d="M20 12A8 8 0 1 1 17.66 6.34L20 8.5M20 4V8.5H15.5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                <span>重新生成</span>
-              </button>
-            ) : null}
           </div>
         ) : null}
       </div>
@@ -557,7 +539,7 @@ export default function ChatView({
   return (
     <div className="hig-screen" data-artboard={artboard}>
       <div className="hig-chat-bg-wrap" aria-hidden="true">
-        <img className="hig-chat-bg-img" src="/assets/main-menu-v1/00_background/background.png" alt="" />
+        <img className="hig-chat-bg-img" src={background} alt="" />
         <div className="hig-chat-bg-fade" />
       </div>
       <div className="hig-topnav-scrim" aria-hidden="true" />
@@ -728,9 +710,10 @@ export default function ChatView({
         {thread.sending && !thread.partial ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: '100%' }} role="status">
             <div className="hig-comp-row">
-              <img
+              <KanshanAnimation
                 className="hig-comp-avatar"
-                src={KANSHAN_THINKING_GIF}
+                src={kanshanBounce}
+                fallback={KANSHAN_HAPPY_SRC}
                 alt="看山思考中"
                 draggable="false"
               />
