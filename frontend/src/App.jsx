@@ -152,14 +152,12 @@ export default function App() {
       const result = await api.postJournal({
         entry: { ...entry, entryId },
         entryId,
-        exploreId: state.exploreId || undefined,
-        usedCardIds: [],
       })
       const savedEntry = result?.entry || { ...entry, entryId }
       dispatch({ type: Action.SAVE_JOURNAL, entry: savedEntry })
       return savedEntry
     },
-    [dispatch, state.exploreId]
+    [dispatch]
   )
 
   return (

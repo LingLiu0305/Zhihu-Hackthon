@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
+import { registerHooks } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -8,6 +9,32 @@ import { createStore } from '../lib/store.mjs'
 
 const temp = mkdtempSync(join(tmpdir(), 'kanshan-store-test-'))
 test.after(() => rmSync(temp, { recursive: true, force: true }))
+
+test('reloading the store module picks up new methods while keeping the SQLite data', async t => {
+  t.mock.property(process, 'env', { ...process.env, KANSHAN_DB_PATH: join(temp, 'reload.sqlite') })
+  const { store: before } = await import('../lib/store-instance.mjs')
+  const beforeMethod = before.consumePlanDraft
+  before.createExploration({ id: 'exp-reload', sessionId: 'session-a', requestId: 'req-1', goal: { question: 'q', intent: 'i' } })
+
+  const hook = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === './store.mjs' && context.parentURL?.endsWith('store-instance.mjs?reload')) {
+        return nextResolve('./store.mjs?reload', context)
+      }
+      return nextResolve(specifier, context)
+    },
+  })
+  try {
+    const { store: after } = await import('../lib/store-instance.mjs?reload')
+    assert.notEqual(after.consumePlanDraft, beforeMethod)
+    assert.equal(after.getExploration('session-a', 'exp-reload').goal.question, 'q')
+    assert.equal(after.consumePlanDraft('session-a', Date.now()), true)
+    after.close()
+  } finally {
+    hook.deregister()
+    before.close()
+  }
+})
 
 test('exploration and journal survive closing and reopening SQLite', () => {
   const path = join(temp, 'persist.sqlite')

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { generatePublicShareDraft } from '../services/api.js'
+import background from './art/background.webp'
 import {
   BottomSheet,
   Button,
@@ -118,7 +119,7 @@ export function CareChatView({
   return (
     <div className="hig-screen" data-artboard="P05">
       <div className="hig-chat-bg-wrap" aria-hidden="true">
-        <img className="hig-chat-bg-img" src="/assets/main-menu-v1/00_background/background.png" alt="" />
+        <img className="hig-chat-bg-img" src={background} alt="" />
         <div className="hig-chat-bg-fade" />
       </div>
       <div className="hig-topnav-scrim" aria-hidden="true" />
@@ -384,17 +385,21 @@ export function SnowWindowShareView({
         {/* 1207 / Card / Snow Window Delivery Preview */}
         <section className="hig-snow-delivery">
           <div className="hig-snow-arch" aria-hidden="true">
-            <span style={{ fontSize: 18 }}>❄</span>
-            <span>雪窗投递</span>
+            <img
+              className="hig-snow-arch-img"
+              src="/assets/iteration/snow-window-share.png"
+              alt=""
+              draggable="false"
+            />
           </div>
           <div className="hig-snow-delivery-body">
-            <p style={{ margin: 0, fontSize: 12, fontWeight: 500, color: 'var(--sh-brand)' }}>
+            <p style={{ margin: 0, fontSize: 11, fontWeight: 500, color: 'var(--sh-brand)' }}>
               {anonymous ? '将匿名分享至知乎社区' : '即将分享至知乎社区'}
             </p>
-            <p style={{ margin: 0, fontSize: 14, fontWeight: 600, color: 'var(--sh-ink)', wordBreak: 'break-word' }}>
+            <p style={{ margin: 0, fontSize: 13, lineHeight: '18px', fontWeight: 600, color: 'var(--sh-ink)', wordBreak: 'break-word' }}>
               {title || '未命名经验帖'}
             </p>
-            <p className="hig-meta">真实实践经验 · 私人手帐内容保留</p>
+            <p className="hig-meta" style={{ fontSize: 11, lineHeight: '16px' }}>真实实践经验 · 私人手帐内容保留</p>
           </div>
         </section>
 

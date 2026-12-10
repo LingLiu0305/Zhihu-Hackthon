@@ -1,7 +1,7 @@
 import { newId } from '../wireframe/id.js'
 import { useStoredState } from './useConversation.js'
 
-export const PRACTICE_STORAGE_KEY = 'kanshan-1207-notebook-v1'
+const PRACTICE_STORAGE_KEY = 'kanshan-1207-notebook-v1'
 
 export const STATUS_META = {
   ready: { label: '未开始', tone: 'neutral' },
@@ -32,7 +32,7 @@ export const DEMO_ZHIHU_SOURCE = {
   demo: true,
 }
 
-export const DEFAULT_DEMO_DRAFT = {
+const DEFAULT_DEMO_DRAFT = {
   title: '阅读与休息',
   goal: '读懂论文，也能自然地休息。',
   action: '1. 读完一小节，再自然休息。\n2. 累了可以提前停，不必等到计时结束。',
@@ -215,7 +215,7 @@ export function buildPublicShareDraft(practice) {
   }
 }
 
-export function createInitialNotebook() {
+function createInitialNotebook() {
   return {
     version: 2,
     practices: [],

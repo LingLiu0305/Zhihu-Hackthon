@@ -26,7 +26,7 @@ const CARD_SCHEMA = {
   },
 } as const;
 
-export type CardModelErrorCode = "AUTH_REQUIRED" | "RETRIEVE_FAILED" | "SERVER_ERROR";
+type CardModelErrorCode = "AUTH_REQUIRED" | "RETRIEVE_FAILED" | "SERVER_ERROR";
 
 export class CardModelError extends Error {
   code: CardModelErrorCode;
@@ -40,7 +40,7 @@ export class CardModelError extends Error {
   }
 }
 
-export type CardModelOptions = {
+type CardModelOptions = {
   env?: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;

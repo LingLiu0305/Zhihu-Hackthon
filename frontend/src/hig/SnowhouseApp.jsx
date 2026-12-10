@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import useConversation from './useConversation.js'
 import { newId } from '../wireframe/id.js'
-import { ToastBanner } from './components.jsx'
+import { BottomSheet, Button, ToastBanner } from './components.jsx'
 import { buildDraftFromMessage, getPracticeReviewSummary, usePracticeStore } from './practiceStore.js'
 import SnowhouseScene from './SnowhouseScene.jsx'
 import ChatView from './ChatViews.jsx'
@@ -77,10 +77,20 @@ export default function SnowhouseApp({
     unhideExperience,
   } = usePracticeStore()
 
-  const [stack, setStack] = useState([HOME_ROUTE])
+  const [stack, setStack] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const view = new URLSearchParams(window.location.search).get('view')
+      if (view === 'memo') return [HOME_ROUTE, { name: 'memo', key: 'memo' }]
+    }
+    return [HOME_ROUTE]
+  })
   const [toast, setToast] = useState('')
   const [submittingReview, setSubmittingReview] = useState(false)
   const [returning, setReturning] = useState(false)
+  const [departing, setDeparting] = useState(false)
+  const [justReturned, setJustReturned] = useState(null) // null | 'playing' | 'ended' | 'fade-out'
+  const [returnViewed, setReturnViewed] = useState(false)
+  const [returnModal, setReturnModal] = useState(null)
   const [demoCareForced, setDemoCareForced] = useState(false)
   const [planeState, setPlaneState] = useState(null) // null | 'launch' | 'echo'
   const [echoPracticeId, setEchoPracticeId] = useState(null)
@@ -91,6 +101,9 @@ export default function SnowhouseApp({
 
   const toastTimer = useRef(null)
   const returnTimer = useRef(null)
+  const departTimer = useRef(null)
+  const justReturnedTimer = useRef(null)
+  const justReturnedGapTimer = useRef(null)
   const planeTimer = useRef(null)
   const sendFromHome = useRef(false)
   const sentCareFollowUps = useRef(new WeakSet())
@@ -124,6 +137,17 @@ export default function SnowhouseApp({
     const activePracticeId = activeExplore?.practiceId || null
     const conversationId = activeExplore?.conversationId || null
     const startedAt = activeExplore?.startedAt || Date.now()
+
+    if (prevStatus === 'exploring' && foxStatus === 'returned') {
+      if (route.name === 'home') {
+        startReturnAnimation()
+      } else {
+        setReturnModal({
+          topic: activeTopic,
+          count: exploreCards?.length || 0,
+        })
+      }
+    }
 
     if (exploreCards && exploreCards.length > 0 && lastMergedCardsRef.current !== exploreCards) {
       lastMergedCardsRef.current = exploreCards
@@ -167,6 +191,9 @@ export default function SnowhouseApp({
     () => () => {
       clearTimeout(toastTimer.current)
       clearTimeout(returnTimer.current)
+      clearTimeout(departTimer.current)
+      clearTimeout(justReturnedTimer.current)
+      clearTimeout(justReturnedGapTimer.current)
       clearTimeout(planeTimer.current)
       clearTimeout(undoTimerRef.current)
     },
@@ -295,15 +322,34 @@ export default function SnowhouseApp({
       }
     }
     if (foxStatus === 'exploring') {
-      setReturning(true)
-      clearTimeout(returnTimer.current)
-      returnTimer.current = setTimeout(() => {
-        setReturning(false)
-        go('chat', { ...rest, returningNotice: true })
-      }, 900)
+      go('chat', { ...rest, returningNotice: true })
     } else {
       go('chat', rest)
     }
+  }
+
+  useEffect(() => {
+    if (route.name !== 'home' && justReturned) {
+      clearTimeout(justReturnedTimer.current)
+      clearTimeout(justReturnedGapTimer.current)
+      setJustReturned(null)
+    }
+  }, [route.name, justReturned])
+
+  function startReturnAnimation() {
+    clearTimeout(justReturnedTimer.current)
+    clearTimeout(justReturnedGapTimer.current)
+    setReturnViewed(true)
+    setJustReturned('playing')
+    justReturnedTimer.current = setTimeout(() => {
+      setJustReturned('ended')
+      justReturnedGapTimer.current = setTimeout(() => {
+        setJustReturned('fade-out')
+        justReturnedTimer.current = setTimeout(() => {
+          setJustReturned(null)
+        }, 1000)
+      }, 1000)
+    }, 5020)
   }
 
   function launchPaperPlaneDemo(practiceId) {
@@ -322,6 +368,7 @@ export default function SnowhouseApp({
     const displayTopic = String(topic || '').trim() || '知乎采风'
     const query = String(searchQuery || displayTopic).trim().slice(0, 180)
     const startedAt = Date.now()
+    setReturnViewed(false)
     exploreTopicRef.current = { topic: displayTopic, practiceId, conversationId, startedAt }
     mergeExperiences([], {
       topic: displayTopic,
@@ -332,6 +379,9 @@ export default function SnowhouseApp({
       returnedAt: notebook.lastExploreMeta?.returnedAt || null,
     })
     if (navigateHome) {
+      setDeparting(true)
+      clearTimeout(departTimer.current)
+      departTimer.current = setTimeout(() => setDeparting(false), 5020)
       goHome()
       showToast('看山出发去知乎采风了，期间仍可随时聊天。')
     }
@@ -435,7 +485,9 @@ export default function SnowhouseApp({
           onInputChange={thread.write}
           unreadCount={unreadExperiences.length}
           away={away}
+          departing={departing}
           returning={returning}
+          justReturned={justReturned}
           carePractice={overdueCarePractice}
           activePractice={activePractices[0] || null}
           planeState={planeState}
@@ -489,6 +541,7 @@ export default function SnowhouseApp({
         exploreNote={exploreNote}
         exploreError={exploreError}
         unreadCount={unreadExperiences.length}
+        returnViewed={returnViewed}
         lastExploreMeta={notebook.lastExploreMeta}
         hasActivePractice={activePractices.length > 0}
         onBack={goHome}
@@ -719,6 +772,7 @@ export default function SnowhouseApp({
       <ChatView
         key={route.discussExperience ? route.key : practiceChatSlot || 'general'}
         fromHome={fromHome}
+        away={away}
         practiceContext={practiceContext}
         practiceHeader={practiceHeader}
         sourceContext={route.source || null}
@@ -1022,8 +1076,13 @@ export default function SnowhouseApp({
             copiedPost: `${title}\n\n${body}`,
             sharing: 'published',
           })
-          back()
-          showToast('已标记「已公开 · 未核验（演示）」，点击「查看知乎原帖」可体验雪窗回流。')
+          setPlaneState('publish-fly')
+          goHome()
+          clearTimeout(planeTimer.current)
+          planeTimer.current = setTimeout(() => {
+            setPlaneState(null)
+          }, 2700)
+          showToast('已投递到雪窗，纸飞机正飞往知乎社区～')
         }}
         onShowToast={showToast}
       />
@@ -1040,6 +1099,30 @@ export default function SnowhouseApp({
         <ToastBanner message={toast} />
       )}
       {screen}
+      {returnModal ? (
+        <BottomSheet title="看山采风回来了" onClose={() => setReturnModal(null)}>
+          <p className="hig-sheet-desc">
+            {returnModal.count > 0
+              ? `我带回了关于「${returnModal.topic}」的 ${returnModal.count} 条新经验，正在雪屋里翻小背包呢，要不要回雪屋看看？`
+              : `我刚围绕「${returnModal.topic}」采风回到雪屋，正准备整理小背包，要不要回雪屋看看？`}
+          </p>
+          <div className="hig-footer-row" style={{ marginTop: 6 }}>
+            <Button variant="secondary" onClick={() => setReturnModal(null)}>
+              稍后再说
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                setReturnModal(null)
+                goHome()
+                startReturnAnimation()
+              }}
+            >
+              回雪屋看看
+            </Button>
+          </div>
+        </BottomSheet>
+      ) : null}
     </div>
   )
 }

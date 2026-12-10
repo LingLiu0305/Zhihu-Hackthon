@@ -42,7 +42,7 @@ export function ReviewView({ practice, submitting, onBack, onUpdateReviewDraft, 
       className="hig-screen"
       data-artboard={editSheetOpen ? 'R01-C' : allAnswered ? 'R01-A' : 'R01'}
     >
-      <TopNav title="轻量复盘" leftKind="back" onLeft={onBack} />
+      <TopNav title="复盘" leftKind="back" onLeft={onBack} />
 
       <div className="hig-scroll">
         <h2 className="hig-page-title" style={{ fontSize: 22, lineHeight: '30px' }}>
@@ -173,6 +173,16 @@ export function ReviewDoneView({ practice, onBack, onOpenHistory, onOpenJournal 
 }
 
 /* ---- J01 / J01-Empty: 我的手帐（双列封面收藏） ---- */
+const JOURNAL_COVERS = [
+  '/assets/journal-covers/cover-1.png',
+  '/assets/journal-covers/cover-2.png',
+  '/assets/journal-covers/cover-3.png',
+  '/assets/journal-covers/cover-4.png',
+  '/assets/journal-covers/cover-5.png',
+  '/assets/journal-covers/cover-6.png',
+  '/assets/journal-covers/cover-7.png',
+]
+
 export function JournalListView({
   practiceJournals,
   legacyJournals,
@@ -198,7 +208,7 @@ export function JournalListView({
         <EmptyStateBlock
           icon={<IconBook />}
           title="还没有写下的手帐"
-          description="结束一次实践并完成轻量复盘后，这里会收好你的实践总结与个人感想。"
+          description="结束一次实践并完成复盘后，这里会收好你的实践总结与个人感想。"
           actions={
             <Button variant="primary" onClick={onOpenPractices}>查看我的实践</Button>
           }
@@ -207,7 +217,7 @@ export function JournalListView({
         <div className="hig-scroll">
           {practiceJournals.length > 0 ? (
             <div className="hig-journal-grid">
-              {practiceJournals.map((p) => (
+              {practiceJournals.map((p, idx) => (
                 <button
                   key={p.id}
                   type="button"
@@ -215,14 +225,12 @@ export function JournalListView({
                   onClick={() => onOpenPracticeJournal(p.id)}
                 >
                   <div className="hig-journal-cover">
-                    <span className="hig-journal-cover-spine" aria-hidden="true" />
                     <img
                       className="hig-journal-cover-art"
-                      src="/assets/main-menu-v1/01_functions/journal.png"
+                      src={JOURNAL_COVERS[idx % JOURNAL_COVERS.length]}
                       alt=""
                       draggable="false"
                     />
-                    <span className="hig-journal-cover-stamp">实践手帐</span>
                   </div>
                   <h3 className="hig-journal-title">{p.title}</h3>
                   <div className="hig-journal-meta">
@@ -245,17 +253,13 @@ export function JournalListView({
                     className="hig-journal-card"
                     onClick={() => onOpenLegacyJournal(entry)}
                   >
-                    <div className="hig-journal-cover" style={{ background: 'linear-gradient(155deg, #f2f5fb 0%, #e7eef9 100%)' }}>
-                      <span className="hig-journal-cover-spine" aria-hidden="true" />
+                    <div className="hig-journal-cover">
                       <img
                         className="hig-journal-cover-art"
-                        src="/assets/main-menu-v1/01_functions/journal.png"
+                        src={JOURNAL_COVERS[(practiceJournals.length + idx) % JOURNAL_COVERS.length]}
                         alt=""
                         draggable="false"
                       />
-                      <span className="hig-journal-cover-stamp">
-                        {entry.kind === 'conversation_excerpt' ? '聊天片段' : '观察手账'}
-                      </span>
                     </div>
                     <h3 className="hig-journal-title">
                       {entry.goal || entry.content?.slice(0, 18) || '观察手账'}

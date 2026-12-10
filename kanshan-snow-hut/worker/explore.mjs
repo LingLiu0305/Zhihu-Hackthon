@@ -43,7 +43,7 @@ export async function searchAndCurate(
   }
 }
 
-export async function runWorker() {
+async function runWorker() {
   const [{ store }, searchModule, cardModelModule] = await Promise.all([
     import('../lib/store-instance.mjs'),
     import('../lib/zhihu-search.ts'),

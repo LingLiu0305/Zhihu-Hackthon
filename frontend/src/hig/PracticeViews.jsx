@@ -543,7 +543,6 @@ export function PracticeActiveView({
   onResume,
   onOpenReview,
 }) {
-  const [moreOpen, setMoreOpen] = useState(false)
   const [pauseConfirmOpen, setPauseConfirmOpen] = useState(false)
   const isPaused = practice.status === 'paused'
   const versionNumber = (practice.versions?.length || 0) + 1
@@ -551,19 +550,41 @@ export function PracticeActiveView({
   const totalTimelineCount = (practice.records?.length || 0) + (practice.versions?.length || 0) + (practice.startedAt ? 1 : 0)
   const isAdjusted = !isPaused && Boolean(practice.justAdjustedNote)
 
+  const practiceRightSlot = !isPaused ? (
+    <>
+      <button
+        type="button"
+        className="hig-nav-btn"
+        aria-label="完成并复盘"
+        title="完成并复盘（生成手帐）"
+        onClick={onOpenReview}
+      >
+        <img src="/assets/iteration/icon-review.svg" width="24" height="24" alt="" draggable="false" />
+      </button>
+      <button
+        type="button"
+        className="hig-nav-btn"
+        aria-label="先暂停一阵"
+        title="先暂停一阵（保留记录）"
+        onClick={() => setPauseConfirmOpen(true)}
+      >
+        <img src="/assets/iteration/icon-pause.svg" width="24" height="24" alt="" draggable="false" />
+      </button>
+    </>
+  ) : null
+
   return (
     <div
       className="hig-screen"
       data-artboard={
-        pauseConfirmOpen ? 'P03-PA' : moreOpen ? 'P03-M' : isPaused ? 'P03-P' : isAdjusted ? 'P03-A' : 'P03'
+        pauseConfirmOpen ? 'P03-PA' : isPaused ? 'P03-P' : isAdjusted ? 'P03-A' : 'P03'
       }
     >
       <TopNav
         title="我的实践"
         leftKind="back"
         onLeft={onBack}
-        rightMore={!isPaused}
-        onRight={() => setMoreOpen(true)}
+        rightSlot={practiceRightSlot}
       />
 
       <div className="hig-scroll">
@@ -694,30 +715,6 @@ export function PracticeActiveView({
         </footer>
       )}
       <HomeIndicator />
-
-      {/* P03-M 实践管理菜单（完成复盘 / 先暂停一阵） */}
-      {moreOpen ? (
-        <BottomSheet title="管理这次实践" onClose={() => setMoreOpen(false)}>
-          <Button
-            variant="primary"
-            onClick={() => {
-              setMoreOpen(false)
-              onOpenReview()
-            }}
-          >
-            完成并复盘（生成手帐）
-          </Button>
-          <Button
-            variant="secondary"
-            onClick={() => {
-              setMoreOpen(false)
-              setPauseConfirmOpen(true)
-            }}
-          >
-            先暂停一阵（保留记录）
-          </Button>
-        </BottomSheet>
-      ) : null}
 
       {/* P03-PA 暂时搁置确认浮层 */}
       {pauseConfirmOpen ? (

@@ -1,9 +1,13 @@
 import { createStore } from './store.mjs'
 
-// Next inspects route modules during builds without serving requests.
 export function getStore() {
-  globalThis.__kanshanSqliteStore ??= createStore()
-  return globalThis.__kanshanSqliteStore
+  const instances = globalThis.__kanshanSqliteStores ??= new WeakMap()
+  let instance = instances.get(createStore)
+  if (!instance) {
+    instance = createStore()
+    instances.set(createStore, instance)
+  }
+  return instance
 }
 
 export const store = new Proxy({}, {

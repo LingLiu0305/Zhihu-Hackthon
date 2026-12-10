@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import backpack from './art/backpack.webp'
+import kanshanBackpack from './art/kanshan-backpack.webp'
 import {
   BottomSheet,
   Button,
@@ -51,12 +53,104 @@ function buildKanshanTopicGroups(experiences, seenIds) {
   })
 }
 
+const MEMO_LAYOUT_KEY = 'kanshan-memo-layout-v5'
+const FELT_NOTES_STATE_KEY = 'kanshan-felt-notes-bag-v1'
+const FELT_NOTES = [
+  '/assets/felt-notes/felt-note-1.png',
+  '/assets/felt-notes/felt-note-2.png',
+  '/assets/felt-notes/felt-note-3.png',
+  '/assets/felt-notes/felt-note-4.png',
+  '/assets/felt-notes/felt-note-5.png',
+  '/assets/felt-notes/felt-note-6.png',
+  '/assets/felt-notes/felt-note-7.png',
+]
+
+function shuffleIndices(arr) {
+  const copy = [...arr]
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[copy[i], copy[j]] = [copy[j], copy[i]]
+  }
+  return copy
+}
+
+function getExploreFeltNotes(roundKey) {
+  if (!roundKey) return null
+  try {
+    const raw = window.localStorage.getItem(FELT_NOTES_STATE_KEY)
+    const state = raw ? JSON.parse(raw) : {}
+    if (state.roundKey === roundKey && Array.isArray(state.pair) && state.pair.length === 2) {
+      return state.pair
+    }
+    let bag = Array.isArray(state.bag) ? state.bag.filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < FELT_NOTES.length) : []
+    const lastPair = Array.isArray(state.lastPair) ? state.lastPair : []
+    if (bag.length < 2) {
+      const remaining = [...bag]
+      const freshPool = shuffleIndices(
+        FELT_NOTES.map((_, i) => i).filter((i) => !remaining.includes(i)),
+      )
+      bag = [...remaining, ...freshPool]
+    }
+    // Pick topIdx, avoiding last round's pair if possible
+    let topPickPos = bag.findIndex((idx) => !lastPair.includes(idx))
+    if (topPickPos < 0) topPickPos = 0
+    const [topIdx] = bag.splice(topPickPos, 1)
+
+    if (bag.length === 0) {
+      bag = shuffleIndices(FELT_NOTES.map((_, i) => i).filter((i) => i !== topIdx))
+    }
+    // Pick bottomIdx, guaranteed !== topIdx and avoiding lastPair if possible
+    let bottomPickPos = bag.findIndex((idx) => idx !== topIdx && !lastPair.includes(idx))
+    if (bottomPickPos < 0) {
+      bottomPickPos = bag.findIndex((idx) => idx !== topIdx)
+    }
+    if (bottomPickPos < 0) {
+      bag = shuffleIndices(FELT_NOTES.map((_, i) => i).filter((i) => i !== topIdx))
+      bottomPickPos = 0
+    }
+    const [bottomIdx] = bag.splice(bottomPickPos, 1)
+
+    const pair = [topIdx, bottomIdx]
+    window.localStorage.setItem(
+      FELT_NOTES_STATE_KEY,
+      JSON.stringify({ roundKey, pair, lastPair: pair, bag }),
+    )
+    return pair
+  } catch {
+    const a = Math.floor(Math.random() * FELT_NOTES.length)
+    const b = (a + 1 + Math.floor(Math.random() * (FELT_NOTES.length - 1))) % FELT_NOTES.length
+    return [a, b]
+  }
+}
+const DEFAULT_MEMO_LAYOUT = {
+  startPill: { label: '雪屋(起点)', text: '雪屋 · 出发', left: 31, top: 39 },
+  forestPill: { label: '雪松林', text: '雪松林', left: 74, top: 53 },
+  treePill: { label: '问答树屋', text: '问答树屋', left: 31, top: 70 },
+  endPill: { label: '雪屋(终点)', text: '雪屋 · 带回经验', left: 75, top: 86.5 },
+  topNote: { label: '便签位置', left: 58, top: 23, width: 25 },
+}
+
+function readMemoLayout() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(MEMO_LAYOUT_KEY) || 'null')
+    if (!raw || typeof raw !== 'object') return DEFAULT_MEMO_LAYOUT
+    const next = {}
+    for (const [k, def] of Object.entries(DEFAULT_MEMO_LAYOUT)) {
+      next[k] = { ...def, ...(raw[k] && typeof raw[k] === 'object' ? raw[k] : {}) }
+    }
+    return next
+  } catch {
+    return DEFAULT_MEMO_LAYOUT
+  }
+}
+
 /* ---- S01-H / S01-A / S01-N: 看山的便签 ---- */
 export function MemoView({
   foxStatus,
   exploreNote,
   exploreError,
   unreadCount,
+  returnViewed = false,
   lastExploreMeta,
   onBack,
   onOpenKanshanBag,
@@ -68,9 +162,140 @@ export function MemoView({
 }) {
   const [topicInput, setTopicInput] = useState('')
   const [exploreSheetOpen, setExploreSheetOpen] = useState(false)
+  const [layoutMode, setLayoutMode] = useState(() =>
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('layout') === '1'
+  )
+  const [memoLayout, setMemoLayout] = useState(readMemoLayout)
+  const [selectedKey, setSelectedKey] = useState('startPill')
+  const [copiedLayout, setCopiedLayout] = useState(false)
+  const [previewNoteSrc, setPreviewNoteSrc] = useState(null)
+  const mapRef = useRef(null)
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(MEMO_LAYOUT_KEY, JSON.stringify(memoLayout))
+    } catch {}
+  }, [memoLayout])
+
+  function startDragMemoItem(key, mode = 'move') {
+    return (e) => {
+      if (!layoutMode) return
+      e.preventDefault()
+      e.stopPropagation()
+      setSelectedKey(key)
+      const mapEl = mapRef.current
+      if (!mapEl) return
+      const rect = mapEl.getBoundingClientRect()
+      const startX = e.clientX
+      const startY = e.clientY
+      const orig = memoLayout[key]
+
+      function onMove(ev) {
+        const dxPct = ((ev.clientX - startX) / rect.width) * 100
+        const dyPct = ((ev.clientY - startY) / rect.height) * 100
+        setMemoLayout((prev) => ({
+          ...prev,
+          [key]:
+            mode === 'resize' && typeof orig.width === 'number'
+              ? {
+                  ...prev[key],
+                  width: Math.round(Math.max(12, Math.min(50, orig.width + dxPct)) * 10) / 10,
+                }
+              : {
+                  ...prev[key],
+                  left: Math.round(Math.max(4, Math.min(96, orig.left + dxPct)) * 10) / 10,
+                  top: Math.round(Math.max(4, Math.min(96, orig.top + dyPct)) * 10) / 10,
+                },
+        }))
+      }
+
+      function onUp() {
+        window.removeEventListener('pointermove', onMove)
+        window.removeEventListener('pointerup', onUp)
+      }
+
+      window.addEventListener('pointermove', onMove)
+      window.addEventListener('pointerup', onUp)
+    }
+  }
+
+  function nudgeMemoScale(delta) {
+    setMemoLayout((prev) => {
+      const cur = prev[selectedKey]
+      if (!cur || typeof cur.width !== 'number') return prev
+      return {
+        ...prev,
+        [selectedKey]: {
+          ...cur,
+          width: Math.round(Math.max(12, Math.min(50, cur.width + delta)) * 10) / 10,
+        },
+      }
+    })
+  }
+
+  function copyMemoLayout() {
+    const out = Object.fromEntries(
+      Object.entries(memoLayout).map(([k, v]) => [
+        k,
+        typeof v.width === 'number'
+          ? { left: `${v.left}%`, top: `${v.top}%`, width: `${v.width}%` }
+          : { text: v.text, left: `${v.left}%`, top: `${v.top}%` },
+      ])
+    )
+    navigator.clipboard?.writeText(JSON.stringify(out, null, 2)).catch(() => {})
+    setCopiedLayout(true)
+    setTimeout(() => setCopiedLayout(false), 1800)
+  }
+
+  function resetMemoLayout() {
+    setMemoLayout(DEFAULT_MEMO_LAYOUT)
+    try { localStorage.removeItem(MEMO_LAYOUT_KEY) } catch {}
+  }
+
+  function exitMemoLayoutMode() {
+    setLayoutMode(false)
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href)
+      url.searchParams.delete('layout')
+      url.searchParams.delete('view')
+      window.history.replaceState({}, '', url.toString())
+    }
+  }
 
   const isAway = foxStatus === 'exploring'
   const isNew = !isAway && foxStatus !== 'error' && unreadCount > 0
+  const roundKey = lastExploreMeta?.startedAt ? String(lastExploreMeta.startedAt) : null
+
+  const [nowTs, setNowTs] = useState(() => Date.now())
+  useEffect(() => {
+    if (!isAway) return undefined
+    setNowTs(Date.now())
+    const timer = window.setInterval(() => {
+      setNowTs(Date.now())
+    }, 500)
+    return () => window.clearInterval(timer)
+  }, [isAway, roundKey])
+
+  const feltNotePair = useMemo(() => {
+    if (!roundKey || (!isAway && !(isNew && !returnViewed))) return null
+    return getExploreFeltNotes(roundKey)
+  }, [roundKey, isAway, isNew, returnViewed])
+
+  const elapsedMs = roundKey && lastExploreMeta?.startedAt ? Math.max(0, nowTs - Number(lastExploreMeta.startedAt)) : 0
+  const reachedStage2 = Boolean(exploreNote?.location && exploreNote.location !== '雪屋·出发')
+  const showSecondNote = Boolean(
+    feltNotePair && ((isAway && elapsedMs >= 36500) || (isNew && !returnViewed)),
+  )
+  const showFirstNote = Boolean(
+    feltNotePair && !showSecondNote && isAway && (elapsedMs >= 12000 || reachedStage2),
+  )
+  const activeNoteSrc = showSecondNote
+    ? FELT_NOTES[feltNotePair[1]]
+    : showFirstNote
+    ? FELT_NOTES[feltNotePair[0]]
+    : layoutMode
+    ? FELT_NOTES[0]
+    : null
   const artboard = isAway ? 'S01-A' : isNew ? 'S01-N' : 'S01-H'
 
   const headline = isAway
@@ -89,11 +314,18 @@ export function MemoView({
     ? exploreError || '刚才外出检索没有成功，可以稍后重试。'
     : '我在家呢。上次带回的经验还在看山的背包里。'
 
+  const awayPinPos =
+    exploreNote?.location === '雪屋·出发'
+      ? { left: '17.5%', top: '33.5%' }
+      : exploreNote?.location === '问答树屋·听不同看法'
+      ? { left: '19%', top: '63.5%' }
+      : { left: '69%', top: '46%' }
+
   const pinPos = isAway
-    ? { left: '66.7%', top: '46.4%' }
-    : isNew
-    ? { left: '71.3%', top: '83.1%' }
-    : { left: '18.1%', top: '18.5%' }
+    ? awayPinPos
+    : isNew && !returnViewed
+    ? { left: '66.5%', top: '75.5%' }
+    : { left: '17.5%', top: '33.5%' }
 
   return (
     <div className="hig-screen" data-artboard={artboard}>
@@ -124,7 +356,7 @@ export function MemoView({
             <div className="hig-kv-block">
               <p className="hig-kv-label">预计外出时长</p>
               <p className="hig-kv-value" style={{ fontSize: 14, fontWeight: 500 }}>
-                约 1–4 小时
+                约 50 秒{exploreNote?.location ? ` · 当前在「${exploreNote.location}」` : ''}
               </p>
             </div>
           </div>
@@ -165,16 +397,87 @@ export function MemoView({
           </Button>
         ) : null}
 
-        <div className="hig-memo-map" aria-label="看山毛毡探索地图">
+        {layoutMode ? (
+          <div className="hig-layout-bar" style={{ position: 'relative', top: 0, left: 0, right: 0, zIndex: 30 }} onPointerDown={(e) => e.stopPropagation()}>
+            <div className="hig-layout-bar-info">
+              <strong>{memoLayout[selectedKey]?.label}</strong>
+              <span>
+                L:{memoLayout[selectedKey]?.left}% T:{memoLayout[selectedKey]?.top}%
+                {typeof memoLayout[selectedKey]?.width === 'number'
+                  ? ` W:${memoLayout[selectedKey].width}%`
+                  : ''}
+              </span>
+            </div>
+            <div className="hig-layout-bar-actions">
+              {typeof memoLayout[selectedKey]?.width === 'number' ? (
+                <>
+                  <button type="button" onClick={() => nudgeMemoScale(-2)}>缩小</button>
+                  <button type="button" onClick={() => nudgeMemoScale(2)}>放大</button>
+                </>
+              ) : null}
+              <button type="button" onClick={copyMemoLayout}>{copiedLayout ? '已复制' : '复制坐标'}</button>
+              <button type="button" onClick={resetMemoLayout}>重置</button>
+              <button type="button" className="hig-layout-bar-done" onClick={exitMemoLayoutMode}>完成</button>
+            </div>
+          </div>
+        ) : null}
+
+        <div ref={mapRef} className="hig-memo-map" aria-label="看山毛毡探索地图">
           <img
             className="hig-memo-map-bg"
             src="/assets/iteration/felt-map.png"
             alt="雪屋到知乎问答树屋的探索地图"
             draggable="false"
           />
+          {activeNoteSrc ? (
+            <div
+              key={activeNoteSrc}
+              role={layoutMode ? undefined : 'button'}
+              tabIndex={layoutMode ? undefined : 0}
+              aria-label={layoutMode ? undefined : '点击放大查看看山便签'}
+              className={`hig-memo-map-note-wrap ${layoutMode ? 'hig-layout-item' : ''} ${layoutMode && selectedKey === 'topNote' ? 'hig-layout-item--active' : ''}`}
+              style={{
+                left: `${memoLayout.topNote.left}%`,
+                top: `${memoLayout.topNote.top}%`,
+                width: `${memoLayout.topNote.width}%`,
+              }}
+              onPointerDown={startDragMemoItem('topNote')}
+              onClick={() => {
+                if (!layoutMode && activeNoteSrc) setPreviewNoteSrc(activeNoteSrc)
+              }}
+              onKeyDown={(e) => {
+                if (!layoutMode && activeNoteSrc && (e.key === 'Enter' || e.key === ' ')) {
+                  e.preventDefault()
+                  setPreviewNoteSrc(activeNoteSrc)
+                }
+              }}
+            >
+              <img
+                className="hig-memo-map-note"
+                src={activeNoteSrc}
+                alt="看山探索便签"
+                draggable="false"
+              />
+              {layoutMode && selectedKey === 'topNote' ? (
+                <span className="hig-layout-handle" onPointerDown={startDragMemoItem('topNote', 'resize')} />
+              ) : null}
+            </div>
+          ) : null}
           <div className="hig-memo-map-pin" style={pinPos} aria-hidden="true">
             <img src="/assets/iteration/felt-map-head.png" alt="" draggable="false" />
           </div>
+          {Object.entries(memoLayout)
+            .filter(([, item]) => typeof item.text === 'string')
+            .map(([key, item]) => (
+            <span
+              key={key}
+              className={`hig-memo-map-pill ${layoutMode ? 'hig-memo-map-pill--editable' : ''} ${layoutMode && selectedKey === key ? 'hig-layout-item--active' : ''}`}
+              style={{ left: `${item.left}%`, top: `${item.top}%` }}
+              onPointerDown={startDragMemoItem(key)}
+            >
+              {item.text}
+            </span>
+          ))}
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
@@ -217,6 +520,28 @@ export function MemoView({
           </div>
         </BottomSheet>
       ) : null}
+
+      {previewNoteSrc ? (
+        <div
+          className="hig-note-lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label="放大查看看山便签"
+          onClick={() => setPreviewNoteSrc(null)}
+        >
+          <div className="hig-note-lightbox-card" onClick={(e) => e.stopPropagation()}>
+            <img src={previewNoteSrc} alt="看山探索便签放大图" draggable="false" />
+            <button
+              type="button"
+              className="hig-note-lightbox-close"
+              aria-label="关闭便签放大图"
+              onClick={() => setPreviewNoteSrc(null)}
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -239,7 +564,7 @@ export function DualBackpackView({
         <button type="button" className="hig-bag-card hig-bag-card--mine" onClick={onOpenMine}>
           <img
             className="hig-bag-card-art"
-            src="/assets/main-menu-v1/01_functions/backpack.png"
+            src={backpack}
             alt=""
             draggable="false"
           />
@@ -262,7 +587,7 @@ export function DualBackpackView({
           ) : null}
           <img
             className="hig-bag-card-art"
-            src="/assets/main-menu-v1/01_functions/backpack.png"
+            src={kanshanBackpack}
             alt=""
             draggable="false"
           />

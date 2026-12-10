@@ -9,7 +9,7 @@ const wait = (ms, signal) => new Promise((resolve, reject) => {
   const id = setTimeout(finish, ms)
   signal?.addEventListener('abort', abort, { once: true })
 })
-export function unwrapResponse(body, status = 200, path = '/api') {
+function unwrapResponse(body, status = 200, path = '/api') {
   if (status < 200 || status >= 300 || body?.ok === false) {
     const error = new Error(body?.error?.message || `接口 ${path} 请求失败（HTTP ${status}）`)
     error.status = status
@@ -18,10 +18,30 @@ export function unwrapResponse(body, status = 200, path = '/api') {
   }
   return body?.ok === true && 'data' in body ? body.data : body
 }
-export function exchangePayload({ exploreId, feedback, selectedCardIds = [], goal, attemptedAction }) {
+function exchangePayload({ exploreId, feedback, selectedCardIds = [], goal, attemptedAction }) {
   return { exploreId, feedback, selectedCardIds: selectedCardIds.filter(id => typeof id === 'string'), goal, ...(attemptedAction?.trim() ? { attemptedAction: attemptedAction.trim() } : {}) }
 }
+
+let sessionReady
+
+function ensureSession() {
+  // Parallel first requests can receive different anonymous cookies and orphan a saved reply.
+  sessionReady ??= fetch('/api/conversation', {
+    credentials: 'same-origin',
+    signal: AbortSignal.timeout(10_000),
+  }).then(async response => {
+    unwrapResponse(await response.json(), response.status, '/api/conversation')
+  }).catch(error => {
+    sessionReady = undefined
+    throw error
+  })
+  return sessionReady
+}
+
 export async function request(path, options = {}, { timeoutMs, onFrame } = {}) {
+  options.signal?.throwIfAborted()
+  await ensureSession()
+  options.signal?.throwIfAborted()
   const controller = new AbortController()
   const externalSignal = options.signal
   let timedOut = false
@@ -60,8 +80,17 @@ export async function postExplore({ goal, requestId }) {
 }
 export async function pollStatus({ exploreId, onStep, signal, useMock = USE_MOCK }) {
   if (useMock) {
-    for (const step of [{ status: 'exploring', location: '经验森林', currentTask: '整理睡前习惯建议', cardsFound: 0 }, { status: 'returned', location: '雪屋', currentTask: '演示资料已整理', cardsFound: 0 }]) { await wait(500, signal); onStep?.(step) }
-    return { cards: mockCards, cardsFound: 0 }
+    const stages = [
+      { delay: 0, note: { status: 'exploring', location: '雪屋·出发', currentTask: '背上小背包，从雪屋出发去知乎采风…', cardsFound: 0 } },
+      { delay: 16600, note: { status: 'exploring', location: '雪松林·遇见同路人', currentTask: '穿过雪松林，寻找相似经历的同路人…', cardsFound: 0 } },
+      { delay: 16700, note: { status: 'exploring', location: '问答树屋·听不同看法', currentTask: '到达问答树屋，正在翻阅大家的真实回答…', cardsFound: 1 } },
+      { delay: 16700, note: { status: 'returned', location: '雪屋·带回经验', currentTask: '带回了新的经验，快去背包看看吧～', cardsFound: mockCards.fox?.length || 2 } },
+    ]
+    for (const stage of stages) {
+      if (stage.delay > 0) await wait(stage.delay, signal)
+      onStep?.(stage.note)
+    }
+    return { cards: mockCards, cardsFound: mockCards.fox?.length || 2 }
   }
   const deadline = Date.now() + 70000
   while (true) {
