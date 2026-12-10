@@ -46,7 +46,9 @@ export function listPractices(request: Request) {
   return sessionRoute(request, sessionId => {
     const status = new URL(request.url).searchParams.get("status");
     if (status && !["ready", "active", "paused", "ended"].includes(status)) throw new RouteError("实践状态无效。");
-    const practices = store.listNotebookItems(sessionId, "practice").filter(item => !status || item.status === status);
+    const notebook = store.listNotebookItems(sessionId, "practice");
+    const practices = [...notebook, ...store.listPractices(sessionId).filter(item => !notebook.some(current => current.id === item.id))]
+      .filter(item => !status || item.status === status);
     return apiSuccess({ practices });
   });
 }

@@ -1,0 +1,4 @@
+# 本地调试 Cloudflare Pages Functions 时使用的环境变量（不要提交到仓库）。
+# 仅用于 `wrangler pages dev` 本地验证 functions/api/[[path]].js 的代理逻辑。
+# 线上请到 Cloudflare 控制台 Pages → Settings → Environment variables 配置同名变量。
+BACKEND_URL=https://your-backend.example.com

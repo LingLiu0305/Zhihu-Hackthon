@@ -78,8 +78,8 @@ export async function postExplore({ goal, requestId }) {
   if (USE_MOCK) { await wait(150); return { exploreId: `demo-${Date.now()}` } }
   return request('/api/explore', { method: 'POST', body: JSON.stringify({ goal, requestId }) })
 }
-export async function pollStatus({ exploreId, onStep, signal }) {
-  if (USE_MOCK) {
+export async function pollStatus({ exploreId, onStep, signal, useMock = USE_MOCK }) {
+  if (useMock) {
     const stages = [
       { delay: 0, note: { status: 'exploring', location: '雪屋·出发', currentTask: '背上小背包，从雪屋出发去知乎采风…', cardsFound: 0 } },
       { delay: 16600, note: { status: 'exploring', location: '雪松林·遇见同路人', currentTask: '穿过雪松林，寻找相似经历的同路人…', cardsFound: 0 } },
@@ -98,7 +98,7 @@ export async function pollStatus({ exploreId, onStep, signal }) {
     const remaining = deadline - Date.now()
     if (remaining <= 0) throw new Error('页面等待时间已到，采风仍可在后台进行。请重试查看原任务。')
     const data = await request(`/api/status?id=${encodeURIComponent(exploreId)}`, { signal }, { timeoutMs: Math.min(10000, remaining) }); onStep?.(data)
-    if (data.status === 'returned') return { cards: data.cards || { user: [], fox: [] }, cardsFound: data.cardsFound, cardMode: data.cardMode }
+    if (data.status === 'returned') return { cards: data.cards || { user: [], fox: [] }, cardsFound: data.cardsFound, cardMode: data.cardMode, createdAt: data.createdAt }
     if (data.status === 'error') {
       const error = new Error(data.message || '检索失败，请重试')
       error.code = 'EXPLORE_FAILED'

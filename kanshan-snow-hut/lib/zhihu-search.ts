@@ -43,6 +43,7 @@ function isZhihuUrl(value: string): boolean {
     const url = new URL(value);
     return (
       (url.protocol === "https:" || url.protocol === "http:") &&
+      !url.username && !url.password &&
       (url.hostname === "zhihu.com" || url.hostname.endsWith(".zhihu.com"))
     );
   } catch {

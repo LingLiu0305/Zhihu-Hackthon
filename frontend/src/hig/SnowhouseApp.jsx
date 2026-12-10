@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import useConversation from '../wireframe/useConversation.js'
+import useConversation from './useConversation.js'
 import { newId } from '../wireframe/id.js'
 import { BottomSheet, Button, ToastBanner } from './components.jsx'
 import { buildDraftFromMessage, getPracticeReviewSummary, usePracticeStore } from './practiceStore.js'

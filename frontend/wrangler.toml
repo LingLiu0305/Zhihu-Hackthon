@@ -1,0 +1,11 @@
+# Cloudflare Pages 部署配置（看山雪屋前端）
+# 用法：在 frontend 目录下 `npx wrangler pages deploy dist --project-name kanshan-snow-hut`
+# 或直接连接 GitHub 仓库，在 Cloudflare 控制台配置构建命令。
+
+name = "kanshan-snow-hut"
+compatibility_date = "2026-12-07"
+pages_build_output_dir = "dist"
+
+# 环境变量在 Cloudflare 控制台 Pages → Settings → Environment variables 里配置，
+# 或本地用 frontend/.dev.vars 进行本地 Pages Functions 调试。
+# 关键变量：BACKEND_URL = 后端公网地址（云服务器或 Tunnel），末尾不要带 /

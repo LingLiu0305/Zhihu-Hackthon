@@ -1,5 +1,5 @@
 import { newId } from '../wireframe/id.js'
-import { useStoredState } from '../wireframe/useConversation.js'
+import { useStoredState } from './useConversation.js'
 
 const PRACTICE_STORAGE_KEY = 'kanshan-1207-notebook-v1'
 

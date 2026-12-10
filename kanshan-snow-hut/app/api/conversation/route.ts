@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { GET as getAgentConversation, POST as sendAgentConversation } from "@/lib/agent-conversation";
 import { attachSessionHeaders, getAnonymousSession } from "@/lib/anonymous-session";
 import { apiFailure, apiSuccess, isRecord, readJson } from "@/lib/api-response";
 import { store } from "@/lib/store-instance.mjs";
@@ -26,6 +27,7 @@ function turnResponse(turn: ConversationTurn, conversationId: string | undefined
 }
 
 export function GET(request: Request) {
+  if (process.env.KANSHAN_AGENT_ENABLED === "true") return getAgentConversation(request);
   const session = getAnonymousSession(request);
   const conversationId = new URL(request.url).searchParams.get("id");
   if (conversationId === null) {
@@ -132,6 +134,12 @@ async function sendMessage(request: Request, sessionId: string, onDelta?: (text:
 }
 
 export async function POST(request: Request) {
+  if (process.env.KANSHAN_AGENT_ENABLED === "true") {
+    const mode = await readJson(request.clone());
+    if (isRecord(mode) && mode.useZhihuKnowledge !== true && mode.includeSuggestedActions !== true) {
+      return sendAgentConversation(request);
+    }
+  }
   const session = getAnonymousSession(request);
   const accept = request.headers.get("Accept") ?? "";
   const sse = accept.includes("text/event-stream");

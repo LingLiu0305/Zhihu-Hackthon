@@ -8,6 +8,7 @@
     "start": "next start --port 8787",
     "lint": "eslint",
     "test": "node --test",
+    "check:config": "node --env-file-if-exists=.env.local scripts/check-config.mjs",
     "db:init": "node --env-file-if-exists=.env.local scripts/init-db.mjs",
     "worker": "node --env-file-if-exists=.env.local scripts/worker-supervisor.mjs"
   },

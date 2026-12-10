@@ -28,6 +28,7 @@ export async function GET(request: Request) {
     cardsFound: record.cardsFound,
     cards: record.cards,
     cardMode: record.cardMode,
+    createdAt: record.createdAt,
     goal: record.goal,
     originalAnswerUrl: record.originalAnswerUrl,
     ...(record.status === "error" ? { message: record.message } : {}),
