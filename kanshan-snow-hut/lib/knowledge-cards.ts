@@ -18,7 +18,7 @@ type DraftCard = {
 };
 type RequestJson = (messages: ZhidaMessage[]) => Promise<unknown>;
 
-export class KnowledgeCardDraftError extends Error {
+class KnowledgeCardDraftError extends Error {
   code = "INVALID_KNOWLEDGE_CARD_DRAFT";
 }
 

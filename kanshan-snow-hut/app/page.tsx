@@ -1,7 +1,6 @@
 const endpoints = [
   { method: "GET", path: "/api/health", purpose: "服务健康检查" },
-  { method: "POST", path: "/api/explore", purpose: "样例知乎发现卡" },
-  { method: "POST", path: "/api/adjust", purpose: "样例下一步建议" },
+  { method: "POST", path: "/api/explore", purpose: "启动知乎采风" },
 ];
 
 export default function Home() {
@@ -12,7 +11,7 @@ export default function Home() {
         看山雪屋
       </h1>
       <p className="mt-4 max-w-xl text-base leading-7 text-slate-600">
-        Next.js 项目已启动。当前两个业务接口返回联调样例，真实知乎搜索和大模型尚未接入。
+        可通过下列接口检查服务状态并启动采风。
       </p>
 
       <section className="mt-10" aria-labelledby="api-title">

@@ -1,4 +1,4 @@
-import type { KnowledgeCard, SharedGoal } from "@/lib/demo-store";
+import type { SharedGoal } from "@/lib/demo-store";
 import { upstreamRateLimit, type UpstreamCall } from "./zhida.ts";
 
 const SEARCH_ENDPOINT =
@@ -138,18 +138,4 @@ export async function searchZhihuCandidates(
     })
     .slice(0, MAX_CANDIDATES)
     .map((item) => ({ ...item, sourceId: `src_${crypto.randomUUID()}` }));
-}
-
-/** Retained for callers that still need the legacy direct card mapping. */
-export async function searchZhihu(goal: SharedGoal): Promise<KnowledgeCard[]> {
-  const candidates = await searchZhihuCandidates(goal);
-  return candidates.slice(0, 3).map((candidate) => ({
-    id: `zhihu-${crypto.randomUUID()}`,
-    title: candidate.title,
-    summary: candidate.excerpt || "知乎搜索结果未提供摘要，请打开原文查看。",
-    condition: "原文未说明",
-    reason: "知乎搜索摘要尚未经过模型整理；请打开原文核对具体做法。",
-    sourceUrl: candidate.url,
-    demo: false,
-  }));
 }

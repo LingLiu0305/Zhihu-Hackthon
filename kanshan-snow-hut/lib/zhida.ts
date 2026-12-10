@@ -5,14 +5,14 @@ import type { KnowledgeCard, SharedGoal } from "@/lib/demo-store";
 const ZHIDA_ENDPOINT = "https://developer.zhihu.com/v1/chat/completions";
 const REQUEST_TIMEOUT_MS = 25_000;
 
-export type ZhidaAnalysis = {
+type ZhidaAnalysis = {
   analysis: string;
   suggestion: string;
   reason: string;
   usedCardIds: string[];
 };
 
-export type ZhidaErrorCode = "AUTH_REQUIRED" | "RETRIEVE_FAILED" | "RATE_LIMITED" | "SERVER_ERROR";
+type ZhidaErrorCode = "AUTH_REQUIRED" | "RETRIEVE_FAILED" | "RATE_LIMITED" | "SERVER_ERROR";
 
 export class ZhidaClientError extends Error {
   code: ZhidaErrorCode;
@@ -95,7 +95,7 @@ type ZhidaInput = {
 
 export type ZhidaMessage = { role: "system" | "user" | "assistant"; content: string };
 
-export type ZhidaOptions = {
+type ZhidaOptions = {
   signal?: AbortSignal;
   onDelta?: (text: string) => void;
   env?: NodeJS.ProcessEnv;
